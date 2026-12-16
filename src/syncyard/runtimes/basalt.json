@@ -1,0 +1,164 @@
+{
+  "command": [
+    "basalt",
+    "serve",
+    "{file}",
+    "--alias",
+    "{name}",
+    "--host",
+    "127.0.0.1",
+    "--port",
+    "{port}",
+    "--health-loading",
+    "503"
+  ],
+  "versionCommand": [
+    "basalt",
+    "--version"
+  ],
+  "environment": {},
+  "port": 9932,
+  "opens": [
+    "*.basalt"
+  ],
+  "ready": "/health",
+  "page": "/",
+  "settings": {
+    "context": {
+      "label": "Context",
+      "group": "loading",
+      "type": "number",
+      "min": 512,
+      "max": 1048576,
+      "whole": true,
+      "default": 32768,
+      "arguments": [
+        "--max-context",
+        "{value}"
+      ]
+    },
+    "cache": {
+      "label": "Context cache",
+      "group": "loading",
+      "type": "choice",
+      "choices": [
+        "fp16",
+        "int8",
+        "nvfp4",
+        "k8v4",
+        "k8v5"
+      ],
+      "default": "int8",
+      "arguments": [
+        "--kv",
+        "{value}"
+      ]
+    },
+    "perLayerEmbeddings": {
+      "label": "Per-layer embeddings",
+      "group": "loading",
+      "type": "choice",
+      "choices": [
+        "direct",
+        "ram"
+      ],
+      "default": "direct",
+      "arguments": [
+        "--ple-io",
+        "{value}"
+      ]
+    },
+    "images": {
+      "label": "Images",
+      "group": "loading",
+      "type": "choice",
+      "choices": {
+        "off": [],
+        "dynamic": [
+          "--vision",
+          "dynamic"
+        ],
+        "cpu": [
+          "--vision",
+          "cpu"
+        ]
+      },
+      "default": "off"
+    },
+    "temperature": {
+      "label": "Temperature",
+      "group": "answers",
+      "type": "number",
+      "min": 0,
+      "max": 2,
+      "arguments": [
+        "--temperature",
+        "{value}"
+      ]
+    },
+    "topP": {
+      "label": "Top P",
+      "group": "answers",
+      "type": "number",
+      "min": 0,
+      "max": 1,
+      "arguments": [
+        "--top-p",
+        "{value}"
+      ]
+    },
+    "topK": {
+      "label": "Top K",
+      "group": "answers",
+      "type": "number",
+      "min": 0,
+      "max": 1000,
+      "whole": true,
+      "arguments": [
+        "--top-k",
+        "{value}"
+      ]
+    },
+    "minP": {
+      "label": "Min P",
+      "group": "answers",
+      "type": "number",
+      "min": 0,
+      "max": 1,
+      "arguments": [
+        "--min-p",
+        "{value}"
+      ]
+    },
+    "presencePenalty": {
+      "label": "Presence penalty",
+      "group": "answers",
+      "type": "number",
+      "min": -2,
+      "max": 2,
+      "arguments": [
+        "--presence-penalty",
+        "{value}"
+      ]
+    },
+    "repeatPenalty": {
+      "label": "Repeat penalty",
+      "group": "answers",
+      "type": "number",
+      "min": 0.5,
+      "max": 2,
+      "arguments": [
+        "--repetition-penalty",
+        "{value}"
+      ]
+    }
+  },
+  "pi": {
+    "compat": {
+      "thinkingFormat": "openai",
+      "supportsReasoningEffort": true,
+      "supportsDeveloperRole": false,
+      "maxTokensField": "max_tokens"
+    }
+  }
+}

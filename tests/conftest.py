@@ -1,0 +1,56 @@
+import socket
+import sys
+import time
+from pathlib import Path
+
+import pytest
+
+FAKE_SERVER = str(Path(__file__).with_name("fake_server.py"))
+
+
+def free_port() -> int:
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+def wait(condition, seconds: float = 10):
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        if result := condition():
+            return result
+        time.sleep(0.05)
+    raise AssertionError("waited too long")
+
+
+def number(label: str, flag: str, low: float, high: float, **more) -> dict:
+    return {"label": label, "group": "loading", "type": "number", "min": low, "max": high, "arguments": [flag, "{value}"], **more}
+
+
+@pytest.fixture
+def config(tmp_path) -> dict:
+    models = tmp_path / "models"
+    models.mkdir()
+    for name in ("a.fake", "b.fake"):
+        (models / name).touch()
+
+    def model(name: str) -> dict:
+        return {"title": name.upper(), "file": f"{name}.fake", "companions": {}, "thinking": False,
+                "versions": [{"name": "First", "runtime": "fake", "settings": {"context": 2048}, "extraArguments": []}]}
+
+    return {
+        "schemaVersion": 1,
+        "modelDirectory": str(models),
+        "runtimes": {"fake": {
+            "command": [sys.executable, FAKE_SERVER, "--file", "{file}", "--name", "{name}", "--port", "{port}"],
+            "environment": {}, "port": free_port(), "opens": ["*.fake"], "ready": "/health", "page": "/",
+            "settings": {
+                "context": number("Context", "--context", 512, 1048576, whole=True, default=2048),
+                "images": {"label": "Images", "group": "loading", "type": "choice", "default": "off",
+                           "choices": {"off": [], "on": ["--file", "{mmproj}"]}},
+                "delay": number("Delay", "--delay", 0, 100),
+                "fail": number("Fail", "--fail", 0, 255, whole=True),
+            }}},
+        "models": {"a": model("a"), "b": model("b")},
+        "harnesses": {"pi": {"file": str(tmp_path / "pi" / "models.json"), "models": []}},
+    }

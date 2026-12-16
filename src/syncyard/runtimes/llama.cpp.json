@@ -1,0 +1,171 @@
+{
+  "command": [
+    "llama",
+    "serve",
+    "-m",
+    "{file}",
+    "--alias",
+    "{name}",
+    "--host",
+    "127.0.0.1",
+    "--port",
+    "{port}",
+    "-np",
+    "1",
+    "--jinja",
+    "-fa",
+    "on"
+  ],
+  "versionCommand": [
+    "llama",
+    "--version"
+  ],
+  "environment": {},
+  "port": 9931,
+  "opens": [
+    "*.gguf"
+  ],
+  "ready": "/health",
+  "page": "/",
+  "settings": {
+    "context": {
+      "label": "Context",
+      "group": "loading",
+      "type": "number",
+      "min": 512,
+      "max": 1048576,
+      "whole": true,
+      "default": 32768,
+      "arguments": [
+        "-c",
+        "{value}"
+      ]
+    },
+    "cache": {
+      "label": "Context cache",
+      "group": "loading",
+      "type": "choice",
+      "choices": [
+        "f16",
+        "q8_0"
+      ],
+      "default": "f16",
+      "arguments": [
+        "-ctk",
+        "{value}",
+        "-ctv",
+        "{value}"
+      ]
+    },
+    "gpuLayers": {
+      "label": "GPU layers",
+      "group": "loading",
+      "type": "number",
+      "min": 0,
+      "max": 999,
+      "whole": true,
+      "arguments": [
+        "-ngl",
+        "{value}"
+      ]
+    },
+    "images": {
+      "label": "Images",
+      "group": "loading",
+      "type": "choice",
+      "choices": {
+        "off": [],
+        "on": [
+          "--mmproj",
+          "{mmproj}"
+        ]
+      },
+      "default": "off"
+    },
+    "drafting": {
+      "label": "Drafting",
+      "group": "loading",
+      "type": "choice",
+      "choices": {
+        "off": [],
+        "draft-mtp": [
+          "--spec-type",
+          "draft-mtp"
+        ]
+      },
+      "default": "off"
+    },
+    "temperature": {
+      "label": "Temperature",
+      "group": "answers",
+      "type": "number",
+      "min": 0,
+      "max": 2,
+      "arguments": [
+        "--temp",
+        "{value}"
+      ]
+    },
+    "topP": {
+      "label": "Top P",
+      "group": "answers",
+      "type": "number",
+      "min": 0,
+      "max": 1,
+      "arguments": [
+        "--top-p",
+        "{value}"
+      ]
+    },
+    "topK": {
+      "label": "Top K",
+      "group": "answers",
+      "type": "number",
+      "min": 0,
+      "max": 1000,
+      "whole": true,
+      "arguments": [
+        "--top-k",
+        "{value}"
+      ]
+    },
+    "minP": {
+      "label": "Min P",
+      "group": "answers",
+      "type": "number",
+      "min": 0,
+      "max": 1,
+      "arguments": [
+        "--min-p",
+        "{value}"
+      ]
+    },
+    "presencePenalty": {
+      "label": "Presence penalty",
+      "group": "answers",
+      "type": "number",
+      "min": -2,
+      "max": 2,
+      "arguments": [
+        "--presence-penalty",
+        "{value}"
+      ]
+    },
+    "repeatPenalty": {
+      "label": "Repeat penalty",
+      "group": "answers",
+      "type": "number",
+      "min": 0.5,
+      "max": 2,
+      "arguments": [
+        "--repeat-penalty",
+        "{value}"
+      ]
+    }
+  },
+  "pi": {
+    "compat": {
+      "thinkingFormat": "qwen-chat-template"
+    }
+  }
+}
