@@ -62,6 +62,9 @@ export async function askText(title, label, value, use, text = "") {
   }
 }
 
+export const chooseDirectory = () => askText("Where are your models?", "Use this directory", data.modelDirectory, path => api("model-directory", { path }),
+  "One directory for all of them; subfolders are fine. Syncyard never changes anything in it.").then(refresh)
+
 // Do something the user asked for, show why if it fails, then show how things are now
 export async function act(action) {
   let worked = true
@@ -120,7 +123,12 @@ function drawNotice(offline) {
     const b = el("button", "Restore last good file")
     b.onclick = async () => await ask("Restore the last good file?", RESTORE, [["ok", "Restore", "primary"], ["stay", "Cancel"]]) === "ok" && act(() => api("config/restore", {}))
     buttons.push(b)
-  } else if (data?.directoryError) text = data.directoryError
+  } else if (data?.directoryError) {
+    text = data.directoryError
+    const b = el("button", "Choose another")
+    b.onclick = chooseDirectory
+    buttons.push(b)
+  }
   else if (state.notice) text = state.notice
   box.hidden = !text
   if (box.firstChild?.textContent !== text || box.children.length !== buttons.length + 1) box.replaceChildren(el("span", text), ...buttons)
@@ -207,4 +215,5 @@ document.addEventListener("DOMContentLoaded", async () => {
   if (data) setPage(page)
   look()
   rescan()
+  if (data && !data.modelDirectory && !state.configError) chooseDirectory()
 })

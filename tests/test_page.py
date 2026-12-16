@@ -27,6 +27,7 @@ def browser():
 @pytest.fixture
 def page(browser, web):
     page, wrong = browser.new_page(viewport={"width": 1400, "height": 900}), []
+    page.set_default_timeout(5000)
     page.on("pageerror", lambda e: wrong.append(str(e)))
     page.on("console", lambda m: wrong.append(m.text) if m.type == "error" and "Failed to load resource" not in m.text else None)
     page.goto(f"http://127.0.0.1:{web.server_address[1]}/")
@@ -283,3 +284,170 @@ def test_search(page):
 def test_syncyard_stopped(page):
     page.route("**/api/**", lambda route: route.abort())
     expect(page.locator("#notice")).to_contain_text("isn't answering")
+
+
+# ---- The other pages
+
+PI = {"providers": {
+    "cloud": {"baseUrl": "https://api.example.com/v1", "models": [{"id": "far"}]},
+    "local": {"baseUrl": "http://127.0.0.1:PORT/v1", "api": "openai-completions", "apiKey": "none", "models": [
+        {"id": "a", "name": "Mine", "contextWindow": 1024, "input": ["text"]},
+        {"id": "b", "contextWindow": 1024, "input": ["text", "image"]},
+        {"id": "ghost", "contextWindow": 4096}]}}}
+
+
+@pytest.fixture
+def harnesses(page, web):
+    """The Harnesses page: a and b are out of date, and ghost has no model."""
+    file = web.app.pi.file
+    file.parent.mkdir()
+    file.write_text(json.dumps(PI, indent=2).replace("PORT", str(web.app.store.data["runtimes"]["fake"]["port"])))
+    file.with_name("settings.json").write_text('{"defaultModel": "ghost"}')
+    change(web, lambda d: d["harnesses"]["pi"].update(models=["a", "b"]))
+    button(page, "Harnesses", "#tabs").click()
+    expect(page.locator("#h-models tr")).to_have_count(3)
+    return page
+
+
+def row(page, name):
+    return page.locator("#h-models tr").filter(has=page.get_by_role("cell", name=name, exact=True))
+
+
+def in_pi(web) -> list[str]:
+    return [e.name for e in web.app.pi.entries()]
+
+
+def test_harness_table(harnesses):
+    assert "far" not in harnesses.locator("#h-models").inner_text()
+    expect(row(harnesses, "a")).to_contain_text("fake")
+    expect(row(harnesses, "a")).to_contain_text("1,024")
+    expect(row(harnesses, "a")).to_contain_text("out of date")
+    expect(row(harnesses, "a")).to_contain_text("Context: 1,024 → 2,048")
+    expect(row(harnesses, "b")).to_contain_text("Images: on → off")
+    expect(row(harnesses, "ghost")).to_contain_text("no model file")
+
+
+def test_update_one_and_all(harnesses, web):
+    expect(harnesses.locator("#h-all")).to_have_text("Update all (2)")
+    button(row(harnesses, "a"), "Update", ":scope").click()
+    expect(row(harnesses, "a")).to_contain_text("matches")
+    harnesses.locator("#h-all").click()
+    expect(row(harnesses, "b")).to_contain_text("matches")
+    expect(harnesses.locator("#h-all")).to_be_disabled()
+    assert json.loads(web.app.pi.file.read_text())["providers"]["local"]["models"][0]["name"] == "Mine"
+
+
+def test_remove_and_add(harnesses, web):
+    button(row(harnesses, "a"), "Remove", ":scope").click()
+    answer(harnesses, "Cancel")
+    assert "a" in in_pi(web)
+    button(row(harnesses, "a"), "Remove", ":scope").click()
+    expect(harnesses.locator("#askText")).not_to_contain_text("default")
+    answer(harnesses, "Remove")
+    expect(row(harnesses, "a")).to_have_count(0)
+    assert in_pi(web) == ["b", "ghost"]
+    harnesses.locator("#h-search").fill("zzz")
+    expect(harnesses.locator("#h-add")).to_have_text("No model matches.")
+    harnesses.locator("#h-search").fill("a")
+    harnesses.locator("#h-add button").click()
+    expect(row(harnesses, "a")).to_contain_text("matches")
+
+
+def test_removing_the_default_warns(harnesses, web):
+    button(row(harnesses, "ghost"), "Remove", ":scope").click()
+    expect(harnesses.locator("#askText")).to_contain_text("This is Pi's default model")
+    answer(harnesses, "Remove")
+    expect(row(harnesses, "ghost")).to_have_count(0)
+
+
+def test_open_goes_to_the_model(harnesses):
+    harnesses.locator("#h-all").click()
+    button(row(harnesses, "b"), "Open", ":scope").click()
+    expect(harnesses.locator("#title")).to_have_text("B")
+
+
+def test_unreadable_harness_file(harnesses, web):
+    put(web.app.pi.file, "{ nope")
+    expect(harnesses.locator("#h-error")).to_contain_text("mistake at line 1")
+    expect(harnesses.locator("#h-table")).to_be_hidden()
+    assert web.app.pi.file.read_text() == "{ nope"
+
+
+def test_runtime_program_and_port(page, web):
+    button(page, "Runtimes", "#tabs").click()
+    port = web.app.store.data["runtimes"]["fake"]["port"]
+    expect(page.locator("#r-0-port")).to_have_value(str(port))
+    page.locator("#r-0-program").fill("/no/such/program")
+    button(page, "Save", "#runtimesPage").click()
+    expect(page.locator("#r-list")).to_contain_text("This program wasn't found")
+    assert setup(web)["runtimes"]["fake"]["command"][0] == "/no/such/program"
+    page.locator("#r-0-port").fill("9930")
+    button(page, "Save", "#runtimesPage").click()
+    expect(page.locator("#askText")).to_contain_text("9930")
+    answer(page, "OK")
+    expect(page.locator("#r-0-port")).to_have_value("9930")
+    button(page, "Undo changes", "#runtimesPage").click()
+    expect(page.locator("#r-0-port")).to_have_value(str(port))
+
+
+def test_leaving_runtimes_asks(page):
+    button(page, "Runtimes", "#tabs").click()
+    page.locator("#r-0-port").fill("9940")
+    button(page, "Models", "#tabs").click()
+    expect(page.locator("#askText")).to_contain_text("→ 9940")
+    answer(page, "Save and continue")
+    expect(page.locator("#modelsPage")).to_be_visible()
+    expect(page.locator("#cmd")).to_contain_text("--port 9940")
+
+
+def test_add_runtime(page, web):
+    file = Path(web.app.store.data["modelDirectory"]) / "song.tune"
+    file.touch()
+    os.utime(file, (time.time() - 60,) * 2)
+    button(page, "Runtimes", "#tabs").click()
+    button(page, "Add runtime", "#runtimesPage").click()
+    for key, value in {"name": "fake", "command": f"{sys.executable} {FAKE_SERVER} --file {{file}} --name {{name}} --port {{port}}",
+                       "port": str(free_port()), "opens": "*.tune", "ready": "/health"}.items():
+        page.locator(f"#n-{key}").fill(value)
+    button(page, "Add", "#addRuntime").click()
+    expect(page.locator("#n-error")).to_contain_text("already a runtime called fake")
+    page.locator("#n-name").fill("tuner")
+    button(page, "Add", "#addRuntime").click()
+    expect(page.locator("#r-list")).to_contain_text("tuner")
+    button(page, "Models", "#tabs").click()
+    page.locator("#list button", has_text="song").click()
+    page.locator("#start").click()
+    expect(page.locator("#nowInfo")).to_contain_text("On tuner")
+
+
+def test_about(page, web):
+    button(page, "About", "#tabs").click()
+    expect(page.locator("#a-path")).to_have_text(str(web.app.store.path))
+    expect(page.get_by_role("link", name="github.com/mamounalghaslan/syncyard")).to_be_visible()
+    expect(page.locator("#map-runtime-0")).to_contain_text("fake :")
+
+
+def test_first_run(browser, web, tmp_path):
+    def empty(data):
+        data["modelDirectory"], data["models"] = "", {}
+    change(web, empty)
+    web.app.store.refresh()
+    web.app._scan = type(web.app._scan)([], 0, 0, None)
+    page = browser.new_page()
+    page.goto(f"http://127.0.0.1:{web.server_address[1]}/")
+    expect(page.locator("#askTitle")).to_have_text("Where are your models?")
+    page.locator("#askInput").fill(str(tmp_path / "nope"))
+    answer(page, "Use this directory")
+    expect(page.locator("#askText")).to_contain_text("isn't a directory")
+    page.locator("#askInput").fill(str(tmp_path / "models"))
+    for name in ("a", "b"):
+        os.utime(tmp_path / "models" / f"{name}.fake", (time.time() - 60,) * 2)
+    answer(page, "Use this directory")
+    expect(page.locator("#list button")).to_have_count(2)
+    page.close()
+
+
+def test_opens_on_the_running_model(page, web):
+    web.app.start("b", "First")
+    page.reload()
+    expect(page.locator("#title")).to_have_text("B")

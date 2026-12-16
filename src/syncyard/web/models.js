@@ -1,5 +1,5 @@
 // The Models page: the list, the settings of one model, its versions, and what a harness knows about it.
-import { $, act, api, ask, askText, data, difference, el, leave, quote, refresh, register, runtimeClass, size, state } from "./app.js"
+import { $, act, api, askText, chooseDirectory, data, difference, el, leave, quote, refresh, register, runtimeClass, size, state } from "./app.js"
 
 const EXTRA = "extraArguments"
 let filter = "" // a runtime's name, or every one
@@ -89,7 +89,7 @@ export function openModel(n, rt, v) {
 function draw() {
   drawList()
   if (!model()) {
-    const first = data.models.find(m => !m.missing) ?? data.models[0]
+    const first = data.models.find(isOn) ?? data.models.find(m => !m.missing) ?? data.models[0]
     $("model").hidden = $("side").hidden = !first
     if (first) openModel(first.name)
     return
@@ -138,6 +138,11 @@ function drawList() {
     return b
   }))
   if (!some.length) $("list").append(el("span", data.models.length ? "No model matches." : "No models yet.", "dim"))
+  if (!data.modelDirectory) {
+    const b = el("button", "Choose the model directory")
+    b.onclick = chooseDirectory
+    $("list").replaceChildren(b)
+  }
   const more = [data.downloading && `${data.downloading} still downloading.`, data.unopened && `${data.unopened} other files there aren't models your runtimes can open.`]
   $("found").textContent = data.modelDirectory ? [`Models in ${data.modelDirectory}.`, ...more.filter(Boolean)].join(" ") : ""
 }
