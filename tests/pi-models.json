@@ -1,0 +1,68 @@
+{
+  "$schema": "https://example.org/models.schema.json",
+  "providers": {
+    "cloud": {
+      "baseUrl": "https://api.example.org/v1",
+      "api": "openai-completions",
+      "apiKey": "SECRET",
+      "models": [
+        {
+          "id": "cloud-model",
+          "contextWindow": 200000
+        }
+      ]
+    },
+    "local": {
+      "name": "My machine",
+      "baseUrl": "http://127.0.0.1:9931/v1",
+      "api": "openai-completions",
+      "apiKey": "none",
+      "compat": {
+        "thinkingFormat": "x"
+      },
+      "models": [
+        {
+          "id": "one",
+          "name": "One (größer)",
+          "reasoning": true,
+          "contextWindow": 32768,
+          "maxTokens": 8192,
+          "samplingParams": {
+            "temperature": 0.7
+          },
+          "thinkingLevelMap": {
+            "low": "low"
+          }
+        },
+        {
+          "id": "two",
+          "input": [
+            "text",
+            "image"
+          ],
+          "contextWindow": 65536,
+          "compat": {
+            "y": true
+          }
+        }
+      ]
+    },
+    "old": {
+      "baseUrl": "http://localhost:8080/v1",
+      "api": "openai-completions",
+      "apiKey": "none",
+      "models": [
+        {
+          "id": "three",
+          "name": "Three",
+          "reasoning": true,
+          "contextWindow": 16384,
+          "maxTokens": 4096,
+          "samplingParams": {
+            "top_k": 20
+          }
+        }
+      ]
+    }
+  }
+}
