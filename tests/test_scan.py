@@ -1,0 +1,148 @@
+import copy
+import os
+import struct
+import time
+from pathlib import Path
+
+import pytest
+
+from syncyard.config import check
+from syncyard.scan import Found, Scan, adopt, scan
+
+NOW = time.time()
+MODEL = {"general.type": "model", "general.architecture": "q", "q.context_length": 8192,
+         "tokenizer.ggml.tokens": ["a", "b"], "tokenizer.chat_template": "{{ enable_thinking }}"}
+
+
+def old(path: Path) -> None:
+    os.utime(path, (NOW - 60, NOW - 60))
+
+
+def gguf(path: Path, **keys) -> None:
+    """The smallest file with a real header: numbers, texts and lists of texts."""
+    def text(s: str) -> bytes:
+        return struct.pack("<Q", len(s.encode())) + s.encode()
+    body = b"GGUF" + struct.pack("<IQQ", 3, 0, len(keys))
+    for key, value in keys.items():
+        body += text(key)
+        if isinstance(value, str):
+            body += struct.pack("<I", 8) + text(value)
+        elif isinstance(value, list):
+            body += struct.pack("<IIQ", 9, 8, len(value)) + b"".join(map(text, value))
+        else:
+            body += struct.pack("<II", 4, value)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(body)
+    old(path)
+
+
+@pytest.fixture
+def models(tmp_path) -> Path:
+    (tmp_path / "models").mkdir()
+    return tmp_path / "models"
+
+
+def run(models: Path) -> Scan:
+    return scan(models, {"r": {"opens": ["*.gguf"], "command": ["r", "{file}"]}}, NOW)
+
+
+def names(s: Scan) -> list[str]:
+    return [m.file for m in s.models]
+
+
+def test_chat_models_only(models):
+    gguf(models / "m.gguf", **MODEL)
+    gguf(models / "speech.gguf", **{"general.architecture": "asr"})
+    s = run(models)
+    assert names(s) == ["m.gguf"] and s.unopened == 1
+    assert s.models[0].context == 8192 and s.models[0].thinking and s.models[0].runtimes == ["r"]
+
+
+def test_thinking_needs_a_switch(models):
+    gguf(models / "m.gguf", **MODEL | {"tokenizer.chat_template": "plain"})
+    gguf(models / "n.gguf", **MODEL | {"tokenizer.chat_template": "reasoning_effort"})
+    assert [m.thinking for m in run(models).models] == [False, True]
+
+
+def test_split_model_waits_for_every_part(models):
+    gguf(models / "M-00001-of-00002.gguf", **MODEL)
+    s = run(models)
+    assert names(s) == [] and s.downloading == 1
+    gguf(models / "M-00002-of-00002.gguf")
+    s = run(models)
+    assert names(s) == ["M-00001-of-00002.gguf"] and s.models[0].name == "m" and s.unopened == 0
+    assert s.models[0].size == sum(f.stat().st_size for f in models.iterdir())
+
+
+def test_image_file_from_same_folder_or_above(models):
+    gguf(models / "a/mmproj-F16.gguf", **{"general.type": "mmproj"})
+    gguf(models / "a/q4/m.gguf", **MODEL)
+    gguf(models / "other.gguf", **MODEL)
+    s = run(models)
+    assert {m.file: m.companions for m in s.models} == {"a/q4/m.gguf": {"mmproj": "a/mmproj-F16.gguf"}, "other.gguf": {}}
+    assert s.unopened == 0
+
+
+def test_downloads_and_hidden_folders_are_skipped(models):
+    gguf(models / ".cache/x.gguf", **MODEL)
+    (models / "y.gguf.incomplete").write_bytes(b"")
+    gguf(models / "fresh.gguf", **MODEL)
+    os.utime(models / "fresh.gguf", (NOW - 2, NOW - 2))
+    s = run(models)
+    assert names(s) == [] and s.downloading == 2
+
+
+@pytest.mark.parametrize("content", [b"", b"GGUF\x03", b"GGUF" + struct.pack("<IQQ", 3, 0, 1) + struct.pack("<Q", 2**60)])
+def test_cut_short_file_is_not_a_crash(models, content):
+    (models / "bad.gguf").write_bytes(content)
+    old(models / "bad.gguf")
+    s = run(models)
+    assert names(s) == [] and s.unopened == 1
+
+
+def test_linked_directory_is_followed_once(tmp_path, models):
+    gguf(models / "m.gguf", **MODEL)
+    (models / "loop").symlink_to(models)
+    gguf(tmp_path / "elsewhere/n.gguf", **MODEL)
+    (models / "more").symlink_to(tmp_path / "elsewhere")
+    assert names(run(models)) == ["m.gguf", "more/n.gguf"]
+
+
+def test_folder_runtime_uses_the_folder_name(models):
+    folder = models / "Big-One"
+    folder.mkdir()
+    (folder / "config.json").write_text("{}")
+    (folder / "w.safetensors").write_bytes(b"12345678")
+    for f in folder.iterdir():
+        old(f)
+    s = scan(models, {"v": {"opens": ["config.json"], "command": ["v", "{folder}"]}}, NOW)
+    assert s.models[0].title == "Big One" and s.models[0].name == "big-one" and s.models[0].size == 10
+    assert s.models[0].thinking and s.unopened == 0
+
+
+def test_names(models):
+    gguf(models / "Qwen3.5-0.8B-Q8_0.gguf", **MODEL)
+    gguf(models / "Größe (neu).gguf", **MODEL)
+    assert [(m.name, m.title) for m in run(models).models] == [
+        ("größe-neu", "Größe (neu)"), ("qwen3.5-0.8b-q8_0", "Qwen3.5 0.8B Q8_0")]
+
+
+def test_missing_directory_changes_nothing(config, tmp_path):
+    before = copy.deepcopy(config)
+    s = scan(tmp_path / "gone", config["runtimes"], NOW)
+    assert s.error and s.models == [] and adopt(config, s) is False and config == before
+
+
+def test_adopt(config):
+    new = Found("new.fake", 1, "New", "a", ["fake"], {}, True, 1024)
+    s = Scan([new], 0, 0, None)
+    assert adopt(config, s) and adopt(config, s) is False
+    e = config["models"]["a-2"]
+    assert "current" not in e and e["thinking"] is True and e["title"] == "New" and check(config) == []
+    assert e["versions"] == [{"name": "Starting settings", "runtime": "fake",
+                              "settings": {"context": 1024, "images": "off"}, "extraArguments": []}]
+
+
+def test_adopt_keeps_the_default_context_of_a_large_model(config):
+    adopt(config, Scan([Found("n.fake", 1, "N", "n", ["fake"], {}, True, 10**6)], 0, 0, None))
+    assert config["models"]["n"]["versions"][0]["settings"]["context"] == 2048

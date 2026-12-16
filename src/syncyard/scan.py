@@ -1,0 +1,136 @@
+"""Finds the models in the model directory. Only ever reads."""
+import os
+import re
+from dataclasses import dataclass
+from fnmatch import fnmatch
+from pathlib import Path
+
+from . import gguf
+
+WEIGHTS = (".gguf", ".safetensors", ".onnx", ".pt", ".pth", ".ckpt", ".bin")
+UNFINISHED = (".incomplete", ".part", ".crdownload")
+SETTLED = 10  # seconds without a change before a file counts as complete
+PART = re.compile(r"-(\d{5})-of-(\d{5})$")
+
+
+@dataclass
+class Found:
+    file: str
+    size: int
+    title: str
+    name: str
+    runtimes: list[str]
+    companions: dict[str, str]
+    thinking: bool
+    context: int | None
+
+
+@dataclass
+class Scan:
+    models: list[Found]
+    downloading: int
+    unopened: int
+    error: str | None
+
+
+_headers: dict[tuple, dict | None] = {}
+
+
+def _header(path: Path, stat: os.stat_result) -> dict:
+    key = (str(path), stat.st_size, stat.st_mtime_ns)
+    if key not in _headers:
+        _headers[key] = gguf.header(path)
+    return _headers[key] or {}
+
+
+def _files(directory: Path) -> dict[Path, os.stat_result]:
+    found, seen = {}, set()
+    for folder, folders, files in os.walk(directory, followlinks=True):
+        real = os.path.realpath(folder)
+        if real in seen:
+            folders.clear()
+            continue
+        seen.add(real)
+        folders[:] = sorted(f for f in folders if not f.startswith("."))
+        for name in files:
+            if not name.startswith("."):
+                try:
+                    found[Path(folder, name)] = os.stat(Path(folder, name))
+                except OSError:
+                    pass  # gone, or a link to nothing
+    return found
+
+
+def scan(directory: Path, runtimes: dict, now: float) -> Scan:
+    try:
+        os.listdir(directory)
+    except OSError as e:
+        return Scan([], 0, 0, f"The model directory can't be read: {e.strerror}")
+    files = _files(directory)
+    downloading = {p for p, s in files.items() if p.suffix in UNFINISHED or 0 <= now - s.st_mtime < SETTLED}
+    downloading = {p for p in downloading if p.suffix in UNFINISHED + WEIGHTS or _openers(p, runtimes)}
+    facts = {p: _header(p, s) for p, s in files.items() if p.suffix == ".gguf" and p not in downloading}
+    images = {p.parent: p for p in sorted(facts, reverse=True) if facts[p].get("general.type") == "mmproj"}
+    used, models = set(images.values()) | {p for p in facts if facts[p].get("general.type") == "mmproj"}, []
+
+    for path in sorted(files):
+        openers = _openers(path, runtimes)
+        if not openers or path in downloading or path in used:
+            continue
+        parts, part = [path], PART.search(path.stem)
+        if part:
+            if int(part[1]) != 1:
+                continue
+            parts = [path.with_name(f"{path.stem[:part.start()]}-{n:05}-of-{part[2]}{path.suffix}") for n in range(1, int(part[2]) + 1)]
+            if any(p not in files or p in downloading for p in parts):
+                downloading.add(path)
+                continue
+        about = facts.get(path, {})
+        if path.suffix == ".gguf" and not (about.get("general.type") == "model" and "tokenizer.chat_template" in about):
+            continue
+        if any("{folder}" in item for r in openers for item in runtimes[r]["command"]):
+            parts = [p for p in files if path.parent in p.parents]
+        used.update(parts)
+        template = about.get("tokenizer.chat_template")
+        stem = PART.sub("", path.stem)
+        if stem.lower() in ("config", "model"):
+            stem = path.parent.name
+        image = images.get(path.parent) or (images.get(path.parent.parent) if path.parent != directory else None)
+        models.append(Found(
+            file=str(path.relative_to(directory)), size=sum(files[p].st_size for p in parts),
+            title=stem.replace("-", " "), name=re.sub(r"[^\w.]+", "-", stem.lower()).strip("-") or "model",
+            runtimes=openers, companions={"mmproj": str(image.relative_to(directory))} if image else {},
+            thinking=template is None or "enable_thinking" in template or "reasoning_effort" in template,
+            context=about.get(f"{about.get('general.architecture')}.context_length")))
+
+    unopened = [p for p in files if p.suffix in WEIGHTS and p not in used and p not in downloading
+                and not (PART.search(p.stem) and any(p.parent == d.parent for d in downloading))]
+    return Scan(models, len(downloading), len(unopened), None)
+
+
+def _openers(path: Path, runtimes: dict) -> list[str]:
+    return [name for name, r in runtimes.items() if any(fnmatch(path.name, pattern) for pattern in r["opens"])]
+
+
+def starting_settings(runtime: dict, context: int | None) -> dict:
+    settings = {key: s["default"] for key, s in runtime["settings"].items() if "default" in s}
+    if context and isinstance(settings.get("context"), int):
+        settings["context"] = max(min(settings["context"], context), runtime["settings"]["context"].get("min", 1))
+    return settings
+
+
+def adopt(data: dict, found: Scan) -> bool:
+    """Give every new file an entry. Entries are never removed."""
+    known = {model["file"] for model in data["models"].values()}
+    new = [model for model in found.models if model.file not in known]
+    for model in new:
+        name, n = model.name, 1
+        while name in data["models"]:
+            n += 1
+            name = f"{model.name}-{n}"
+        runtime = model.runtimes[0]
+        data["models"][name] = {
+            "title": model.title, "file": model.file, "companions": model.companions, "thinking": model.thinking,
+            "versions": [{"name": "Starting settings", "runtime": runtime, "extraArguments": [],
+                          "settings": starting_settings(data["runtimes"][runtime], model.context)}]}
+    return bool(new)
