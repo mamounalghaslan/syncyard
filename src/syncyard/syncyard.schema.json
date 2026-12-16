@@ -1,0 +1,278 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Syncyard setup",
+  "type": "object",
+  "description": "Editing this file never starts or stops a model and never writes to a harness.",
+  "required": [
+    "schemaVersion",
+    "modelDirectory",
+    "runtimes",
+    "models",
+    "harnesses"
+  ],
+  "properties": {
+    "$schema": {
+      "type": "string",
+      "description": "Where this schema is, for editors."
+    },
+    "schemaVersion": {
+      "const": 1,
+      "description": "The version of this format."
+    },
+    "modelDirectory": {
+      "type": "string",
+      "description": "The one directory that holds all models. Subfolders are fine."
+    },
+    "runtimes": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "required": [
+          "command",
+          "port",
+          "opens",
+          "ready",
+          "settings"
+        ],
+        "properties": {
+          "command": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The program and its arguments, one item each. Can use {file}, {folder}, {name} and {port}. Settings and extra arguments are added after it.",
+            "minItems": 1
+          },
+          "versionCommand": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "A command that prints the runtime's version."
+          },
+          "environment": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "Environment variables for the server."
+          },
+          "port": {
+            "type": "integer",
+            "minimum": 1024,
+            "maximum": 65535,
+            "description": "The port its models answer on. Each runtime needs its own; 9930 is Syncyard's."
+          },
+          "opens": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Patterns of the files it can open, such as \"*.gguf\". A runtime that opens a folder lists \"config.json\" and uses {folder}.",
+            "minItems": 1
+          },
+          "ready": {
+            "type": "string",
+            "description": "An address that answers 200 only once the model is loaded, such as /health.",
+            "pattern": "^/"
+          },
+          "page": {
+            "type": "string",
+            "description": "The runtime's own web page, for Open chat.",
+            "pattern": "^/"
+          },
+          "settings": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "object",
+              "required": [
+                "type"
+              ],
+              "properties": {
+                "label": {
+                  "type": "string",
+                  "description": "The name shown on the page."
+                },
+                "group": {
+                  "type": "string",
+                  "description": "Which part of the form it is in.",
+                  "enum": [
+                    "loading",
+                    "answers"
+                  ]
+                },
+                "type": {
+                  "type": "string",
+                  "description": "What kind of value it takes.",
+                  "enum": [
+                    "number",
+                    "text",
+                    "choice"
+                  ]
+                },
+                "min": {
+                  "type": "number",
+                  "description": "Lowest number allowed."
+                },
+                "max": {
+                  "type": "number",
+                  "description": "Highest number allowed."
+                },
+                "whole": {
+                  "type": "boolean",
+                  "description": "True if only whole numbers are allowed."
+                },
+                "choices": {
+                  "description": "A list of names, used with arguments; or an object giving each name its own arguments, which can use {mmproj}.",
+                  "oneOf": [
+                    {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    {
+                      "type": "object",
+                      "additionalProperties": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  ]
+                },
+                "default": {
+                  "description": "The value a new model starts with. Leave it out to use the runtime's own default."
+                },
+                "arguments": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "description": "What is added to the command, with {value} where the value goes. An empty value adds nothing."
+                }
+              }
+            },
+            "description": "The settings shown for its models. Two names have a fixed meaning for harnesses: context, and images (anything but off means yes)."
+          },
+          "pi": {
+            "type": "object",
+            "description": "What Pi needs to know about this runtime, copied into Pi's provider when Syncyard creates one."
+          }
+        }
+      },
+      "description": "The programs that run models, by name."
+    },
+    "models": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "required": [
+          "file",
+          "versions"
+        ],
+        "properties": {
+          "title": {
+            "type": "string",
+            "description": "The name shown on the page. Models with the same title are shown together."
+          },
+          "file": {
+            "type": "string",
+            "description": "Path inside the model directory."
+          },
+          "companions": {
+            "type": "object",
+            "description": "Other files the model needs.",
+            "properties": {
+              "mmproj": {
+                "type": "string",
+                "description": "The image file."
+              }
+            },
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "thinking": {
+            "type": "boolean",
+            "description": "Whether the model can think. Harnesses are told this when the model is added."
+          },
+          "hidden": {
+            "type": "boolean",
+            "description": "True to leave the model out of the page."
+          },
+          "current": {
+            "type": "string",
+            "description": "The version last started. Harnesses are told about this one."
+          },
+          "versions": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "object",
+              "required": [
+                "name",
+                "runtime",
+                "settings"
+              ],
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "description": "Unique within the model."
+                },
+                "runtime": {
+                  "type": "string",
+                  "description": "Which runtime this version is for."
+                },
+                "settings": {
+                  "type": "object",
+                  "description": "Values for the runtime's settings."
+                },
+                "extraArguments": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "description": "Anything else for the command line, one item each."
+                }
+              }
+            },
+            "description": "Saved settings, oldest first."
+          }
+        }
+      },
+      "propertyNames": {
+        "pattern": "^[\\w.:-]+$"
+      },
+      "description": "The models, by the name servers report and harnesses use."
+    },
+    "harnesses": {
+      "type": "object",
+      "description": "The programs that use models.",
+      "properties": {
+        "pi": {
+          "type": "object",
+          "required": [
+            "file",
+            "models"
+          ],
+          "description": "Pi, the coding agent.",
+          "properties": {
+            "file": {
+              "type": "string",
+              "description": "Pi's models.json."
+            },
+            "models": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "The models Pi should know."
+            }
+          }
+        }
+      }
+    }
+  }
+}

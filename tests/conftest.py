@@ -1,9 +1,13 @@
+import json
+import os
 import socket
 import sys
 import time
 from pathlib import Path
 
 import pytest
+
+from syncyard.config import Store
 
 FAKE_SERVER = str(Path(__file__).with_name("fake_server.py"))
 
@@ -54,3 +58,18 @@ def config(tmp_path) -> dict:
         "models": {"a": model("a"), "b": model("b")},
         "harnesses": {"pi": {"file": str(tmp_path / "pi" / "models.json"), "models": []}},
     }
+
+
+def put(path: Path, text: str) -> None:
+    """Change a file the way an editor would."""
+    path.write_text(text)
+    later = time.time_ns() + 10**9
+    os.utime(path, ns=(later, later))
+
+
+@pytest.fixture
+def store(config, tmp_path) -> Store:
+    path = tmp_path / "config" / "syncyard.json"
+    path.parent.mkdir()
+    path.write_text(json.dumps(config))
+    return Store(path, tmp_path / "state")

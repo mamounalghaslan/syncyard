@@ -1,0 +1,261 @@
+"""The one JSON file: what may be in it, and reading and writing it safely."""
+import copy
+import json
+import re
+import threading
+from collections.abc import Iterator
+from contextlib import contextmanager
+from pathlib import Path
+
+from .command import errors, shipped
+from .files import backup, write_atomic
+
+OWN_PORT = 9930
+SCHEMA = "https://raw.githubusercontent.com/mamounalghaslan/syncyard/main/src/syncyard/syncyard.schema.json"
+
+
+def default() -> dict:
+    return {"$schema": SCHEMA, "schemaVersion": 1, "modelDirectory": "", "runtimes": shipped(), "models": {},
+            "harnesses": {"pi": {"file": "~/.pi/agent/models.json", "models": []}}}
+
+
+def _texts(value: object) -> bool:
+    return isinstance(value, list) and all(isinstance(item, str) for item in value)
+
+
+def _setting_problems(at: str, setting: object) -> Iterator[str]:
+    if not isinstance(setting, dict):
+        yield f"{at}: Must be an object"
+        return
+    if setting.get("type") not in ("number", "text", "choice"):
+        yield f"{at}.type: Must be number, text or choice"
+        return
+    choices = setting.get("choices")
+    own_arguments = isinstance(choices, dict)
+    if setting["type"] == "choice":
+        good = all(_texts(a) for a in choices.values()) if own_arguments else _texts(choices)
+        if not choices or not good:
+            yield f"{at}.choices: Must be a list of names, or an object giving each name its arguments"
+            return
+    if not isinstance(setting.get("label", ""), str):
+        yield f"{at}.label: Must be text"
+    for bound in ("min", "max"):
+        if bound in setting and (isinstance(setting[bound], bool) or not isinstance(setting[bound], int | float)):
+            yield f"{at}.{bound}: Must be a number"
+            return
+    if not (setting["type"] == "choice" and own_arguments) and not _texts(setting.get("arguments")):
+        yield f"{at}.arguments: Must be a list of texts, with {{value}} where the value goes"
+        return
+    if "default" in setting:
+        probe = {"runtimes": {"r": {"command": [], "settings": {"s": setting}}}, "models": {"m": {"companions": {"mmproj": "x"}}}}
+        if problem := errors(probe, "m", "r", {"s": setting["default"]}, []):
+            yield f"{at}.default: {problem['s']}"
+
+
+def _runtime_problems(at: str, runtime: object, ports: dict[int, str]) -> Iterator[str]:
+    if not isinstance(runtime, dict):
+        yield f"{at}: Must be an object"
+        return
+    command = runtime.get("command")
+    if not _texts(command) or not command or not command[0].strip():
+        yield f"{at}.command: Must be a list of texts, starting with the program"
+    elif not any("{file}" in item or "{folder}" in item for item in command):
+        yield f"{at}.command: Needs {{file}} or {{folder}}, so the runtime knows what to open"
+    if "versionCommand" in runtime and not (_texts(runtime["versionCommand"]) and runtime["versionCommand"]):
+        yield f"{at}.versionCommand: Must be a list of texts"
+    environment = runtime.get("environment", {})
+    if not isinstance(environment, dict) or not all(isinstance(v, str) for v in environment.values()):
+        yield f"{at}.environment: Must be an object with text values"
+    port = runtime.get("port")
+    if isinstance(port, bool) or not isinstance(port, int) or not 1024 <= port <= 65535:
+        yield f"{at}.port: Must be a whole number between 1024 and 65535"
+    elif port == OWN_PORT:
+        yield f"{at}.port: {OWN_PORT} is used by Syncyard itself"
+    elif port in ports:
+        yield f"{at}.port: {port} is already used by {ports[port]}"
+    else:
+        ports[port] = at.split(".", 1)[1]
+    if not _texts(runtime.get("opens")) or not runtime["opens"]:
+        yield f'{at}.opens: Must be a list of file patterns, such as "*.gguf"'
+    if not isinstance(runtime.get("ready"), str) or not runtime["ready"].startswith("/"):
+        yield f'{at}.ready: Must be an address starting with "/"'
+    if not isinstance(runtime.get("page", "/"), str) or not runtime.get("page", "/").startswith("/"):
+        yield f'{at}.page: Must be an address starting with "/"'
+    if not isinstance(runtime.get("pi", {}), dict):
+        yield f"{at}.pi: Must be an object"
+    if not isinstance(runtime.get("settings"), dict):
+        yield f"{at}.settings: Must be an object"
+    else:
+        for key, setting in runtime["settings"].items():
+            yield from _setting_problems(f"{at}.settings.{key}", setting)
+
+
+def _version_problems(at: str, data: dict, model: str, version: object, names: set[str]) -> Iterator[str]:
+    if not isinstance(version, dict):
+        yield f"{at}: Must be an object"
+        return
+    name = version.get("name")
+    if not isinstance(name, str) or not name.strip():
+        yield f"{at}.name: Needs a name"
+    elif name.casefold() in names:
+        yield f'{at}.name: There is already a version called "{name}"'
+    else:
+        names.add(name.casefold())
+    runtime, settings, extra = version.get("runtime"), version.get("settings"), version.get("extraArguments", [])
+    if not isinstance(settings, dict):
+        yield f"{at}.settings: Must be an object"
+    if not _texts(extra):
+        yield f"{at}.extraArguments: Must be a list of texts"
+    if not isinstance(runtime, str) or runtime not in data["runtimes"]:
+        yield f"{at}.runtime: There is no runtime called {runtime!r}"
+    elif isinstance(settings, dict) and _texts(extra):
+        for key, problem in errors(data, model, runtime, settings, extra).items():
+            yield f"{at}.{key if key == 'extraArguments' else 'settings.' + key}: {problem}"
+
+
+def _model_problems(at: str, data: dict, name: str, model: object) -> Iterator[str]:
+    if not re.fullmatch(r"[\w.:-]+", name):
+        yield f"{at}: A model's name can only have letters, digits and . _ - :"
+    if not isinstance(model, dict):
+        yield f"{at}: Must be an object"
+        return
+    if not isinstance(model.get("file"), str) or not model["file"]:
+        yield f"{at}.file: Must be a path inside the model directory"
+    if not isinstance(model.get("title", ""), str):
+        yield f"{at}.title: Must be text"
+    for flag in ("thinking", "hidden"):
+        if not isinstance(model.get(flag, False), bool):
+            yield f"{at}.{flag}: Must be true or false"
+    companions = model.get("companions", {})
+    if not isinstance(companions, dict) or not all(isinstance(v, str) for v in companions.values()):
+        yield f"{at}.companions: Must be an object with file paths"
+        return
+    versions = model.get("versions")
+    if not isinstance(versions, list) or not versions:
+        yield f"{at}.versions: Needs at least one version"
+        return
+    names: set[str] = set()
+    for i, version in enumerate(versions):
+        yield from _version_problems(f"{at}.versions[{i}]", data, name, version, names)
+    if "current" in model and model["current"] not in [v.get("name") for v in versions if isinstance(v, dict)]:
+        yield f"{at}.current: There is no version called {model['current']!r}"
+
+
+def check(data: object) -> list[str]:
+    """Every problem, each starting with its place in the file."""
+    if not isinstance(data, dict):
+        return ["The file: Must hold one object"]
+    found = []
+    if data.get("schemaVersion") != 1 or isinstance(data.get("schemaVersion"), bool):
+        found.append("schemaVersion: Must be 1")
+    if not isinstance(data.get("modelDirectory"), str):
+        found.append("modelDirectory: Must be a path")
+    for part in ("runtimes", "models", "harnesses"):
+        if not isinstance(data.get(part), dict):
+            found.append(f"{part}: Must be an object")
+    if found:
+        return found
+    ports: dict[int, str] = {}
+    for name, runtime in data["runtimes"].items():
+        found += _runtime_problems(f"runtimes.{name}", runtime, ports)
+    if found:
+        return found  # versions can only be checked against sound runtimes
+    for name, model in data["models"].items():
+        found += _model_problems(f"models.{name}", data, name, model)
+    pi = data["harnesses"].get("pi", {"file": "", "models": []})
+    if not isinstance(pi, dict) or not isinstance(pi.get("file"), str) or not _texts(pi.get("models")):
+        found.append("harnesses.pi: Needs a file path and a list of models")
+    else:
+        found += [f"harnesses.pi.models[{i}]: There is no model called {name!r}"
+                  for i, name in enumerate(pi["models"]) if name not in data["models"]]
+    return found
+
+
+class Broken(RuntimeError):
+    """The file on disk has a mistake, so nothing is saved over it."""
+
+
+class Store:
+    def __init__(self, path: Path, state: Path):
+        self.path, self.state = path, state
+        self._good = state / "last-good.json"
+        self._lock = threading.RLock()
+        self._seen: tuple | None = None
+        self.error: str | None = None
+        if not path.exists() and not path.is_symlink() and not self._good.exists():
+            write_atomic(path, self._text(default()))
+        self.data = self._last_good()
+        self._seen = ()
+        self.refresh()
+
+    @staticmethod
+    def _text(data: dict) -> str:
+        return json.dumps(data, indent=2, ensure_ascii=False) + "\n"
+
+    def _last_good(self) -> dict:
+        try:
+            data = json.loads(self._good.read_text("utf-8"))
+            return data if not check(data) else default()
+        except (OSError, ValueError):
+            return default()
+
+    def _signature(self) -> tuple | None:
+        try:
+            s = self.path.stat()
+            return s.st_mtime_ns, s.st_size, s.st_ino
+        except OSError:
+            return None
+
+    def _read(self) -> tuple[dict | None, str | None]:
+        try:
+            data = json.loads(self.path.read_text("utf-8"))
+        except json.JSONDecodeError as e:
+            return None, f"line {e.lineno}, column {e.colno}: {e.msg}"
+        except (OSError, ValueError) as e:
+            return None, f"The file can't be read: {e}"
+        problems = check(data)
+        return (None, "\n".join(problems)) if problems else (data, None)
+
+    def refresh(self) -> bool:
+        """Pick up a change made outside the app. True if the setup or its error changed."""
+        with self._lock:
+            seen = self._signature()
+            if seen == self._seen:
+                return False
+            self._seen = seen
+            data, error = self._read()
+            changed = error != self.error or data is not None and data != self.data
+            self.error = error
+            if data is not None:
+                self.data = data
+                self._remember()
+            return changed
+
+    def _remember(self) -> None:
+        text = self._text(self.data)
+        if not self._good.exists() or self._good.read_text("utf-8") != text:
+            write_atomic(self._good, text)
+
+    def _write(self, data: dict) -> None:
+        backup(self.path, self.state / "backups")
+        write_atomic(self.path, self._text(data))
+        self.data, self.error, self._seen = data, None, self._signature()
+        self._remember()
+
+    @contextmanager
+    def edit(self) -> Iterator[dict]:
+        """Change the setup as it is on disk now; nothing is written if the result is wrong."""
+        with self._lock:
+            self.refresh()
+            if self.error:
+                raise Broken("The setup file has a mistake, so nothing was saved. Fix it or restore the last good one first.")
+            data = copy.deepcopy(self.data)
+            yield data
+            if problems := check(data):
+                raise ValueError("\n".join(problems))
+            if data != self.data:
+                self._write(data)
+
+    def restore(self) -> None:
+        with self._lock:
+            self._write(self.data)
