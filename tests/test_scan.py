@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 from syncyard.config import check
-from syncyard.scan import Found, Scan, adopt, scan
+from syncyard.scan import Found, Scan, Thinking, adopt, scan, thinking
 
 NOW = time.time()
 MODEL = {"general.type": "model", "general.architecture": "q", "q.context_length": 8192,
@@ -146,3 +146,22 @@ def test_adopt(config):
 def test_adopt_keeps_the_default_context_of_a_large_model(config):
     adopt(config, Scan([Found("n.fake", 1, "N", "n", ["fake"], {}, True, 10**6)], 0, 0, None))
     assert config["models"]["n"]["versions"][0]["settings"]["context"] == 2048
+
+
+@pytest.mark.parametrize("template, how", [
+    ("{% if enable_thinking %}{% if reasoning_effort is not none and reasoning_effort not in ('xhigh', 'high', 'low', 'off') %}", Thinking(True, ("xhigh", "high", "low", "off"))),
+    ("{% set resolved_reasoning_effort = reasoning_effort|default('xhigh') %}{% if resolved_reasoning_effort not in ['xhigh', \"low\"] %}{{ enable_thinking }}", Thinking(True, ("xhigh", "low"))),
+    ('{% set effort_map = {"none": 0.0, "low": 0.2, "max": 0.99} %}{{ reasoning_effort }}', Thinking(False, ("none", "low", "max"))),
+    ("{{ enable_thinking }}", Thinking(True, ())),
+    ("{{ enable_thinking }}{{ reasoning_effort }}", Thinking(True, ())),
+    ("{{ reasoning_effort }}", None),
+    ("plain {% if role not in ('low', 'high') %}", None),
+])
+def test_thinking_levels_come_from_the_template(models, template, how):
+    gguf(models / "m.gguf", **MODEL | {"tokenizer.chat_template": template})
+    assert thinking(models / "m.gguf") == how
+
+
+def test_thinking_of_other_files(models):
+    (models / "m.other").touch()
+    assert thinking(models / "m.other") is None and thinking(models / "missing.gguf") is None

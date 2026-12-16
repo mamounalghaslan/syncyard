@@ -511,3 +511,20 @@ def test_an_odd_pi_entry_is_shown(app, entry):
     assert app.overview()["harnesses"]["pi"]["entries"][0]["context"] == 0
     app.harness_put("a")
     assert pi(app)["a"].context == 2048
+
+
+def test_pi_is_told_the_levels_of_the_model_file(app):
+    gguf(Path(app.store.data["modelDirectory"]) / "t.gguf", **{"tokenizer.chat_template": "{{ enable_thinking }}{% if reasoning_effort not in ('low', 'high') %}"})
+    edit(app, lambda d: d["models"]["a"].update(file="t.gguf", thinking=True))
+    app.harness_put("a")
+    provider = next(iter(json.loads(Path(app.store.data["harnesses"]["pi"]["file"]).read_text())["providers"].values()))
+    assert provider["models"][0]["thinkingLevelMap"] == {"minimal": None, "low": "low", "medium": None, "high": "high"}
+
+
+def test_a_model_comes_back_to_pi_as_it_was(app):
+    app.harness_put("a")
+    file = Path(app.store.data["harnesses"]["pi"]["file"])
+    file.write_text(file.read_text().replace('"name": "A"', '"name": "Mine"'))
+    app.harness_remove("a", entry(app, "a")["provider"])
+    app.harness_put("a")
+    assert '"name": "Mine"' in file.read_text()

@@ -6,6 +6,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from .files import backup, write_atomic
+from .scan import Thinking
 
 LOCAL = ("127.0.0.1", "localhost", "::1")
 
@@ -40,6 +41,7 @@ class Wanted:
     images: bool
     thinking: bool
     options: dict  # from the runtime's description, for a provider that has to be created
+    how: Thinking | None = None  # how its thinking is controlled, if known
 
 
 def _port(provider: dict) -> int | None:
@@ -59,9 +61,34 @@ def _number(value: object) -> int:
     return value if isinstance(value, int) else 0
 
 
+def _thinking(how: Thinking, provider: dict) -> dict:
+    """The part of an entry that makes Pi offer only the thinking levels that work."""
+    levels = {level: level if level in how.efforts else None for level in ("minimal", "low", "medium", "high")}
+    levels |= {level: level for level in ("xhigh", "max") if level in how.efforts}
+    if not how.efforts:
+        levels["high"] = "high"  # on or off is all there is
+    if not how.switch:
+        levels = {"off": next((word for word in ("none", "off") if word in how.efforts), None)} | levels
+    compat = provider.get("compat")
+    if not how.efforts or not isinstance(compat, dict) or compat.get("thinkingFormat") != "qwen-chat-template":
+        return {"thinkingLevelMap": levels}
+    # That format can only turn thinking on and off, so this model also needs its effort sent
+    values = {"enable_thinking": {"$var": "thinking.enabled"}, "preserve_thinking": True} if how.switch else {}
+    return {"thinkingLevelMap": levels, "compat": {"thinkingFormat": "chat-template",
+                                                   "chatTemplateKwargs": values | {"reasoning_effort": {"$var": "thinking.effort"}}}}
+
+
 class Pi:
-    def __init__(self, file: Path, backups: Path):
-        self.file, self.backups = file, backups
+    def __init__(self, file: Path, state: Path):
+        self.file, self.backups, self.removed = file, state / "backups", state / "pi-removed.json"
+
+    def _remembered(self) -> dict[str, dict]:
+        """The entries that were removed, to put back if their model is added again."""
+        try:
+            found = json.loads(self.removed.read_text("utf-8"))
+            return {name: entry for name, entry in found.items() if isinstance(entry, dict) and entry.get("id") == name}
+        except (OSError, ValueError, AttributeError):
+            return {}
 
     def _load(self) -> tuple[dict, str]:
         try:
@@ -134,12 +161,15 @@ class Pi:
         if known:
             entry = next(m for m in providers[known.provider]["models"] if m["id"] == wanted.name)
         else:
-            entry = {"id": wanted.name, "name": wanted.title, "reasoning": wanted.thinking, "input": ["text"],
-                     "contextWindow": wanted.context, "maxTokens": min(wanted.context // 4, 32768)}
+            entry = self._remembered().get(wanted.name) or {
+                "id": wanted.name, "name": wanted.title, "reasoning": wanted.thinking, "input": ["text"],
+                "contextWindow": wanted.context, "maxTokens": min(wanted.context // 4, 32768)}
         if not known or known.provider != target:
             if known:
                 providers[known.provider]["models"].remove(entry)
             providers[target].setdefault("models", []).append(entry)
+        if not known and wanted.how and entry.get("reasoning") and "thinkingLevelMap" not in entry and "compat" not in entry:
+            entry |= _thinking(wanted.how, providers[target])
         entry["contextWindow"] = wanted.context
         if _images(entry) != wanted.images:
             entry["input"] = ["text", "image"] if wanted.images else ["text"]
@@ -148,5 +178,8 @@ class Pi:
         data, before = self._load()
         if provider in self._local(data):
             held = data["providers"][provider]
+            gone = {name: m for m in held.get("models", []) if m["id"] == name}
+            if gone:
+                write_atomic(self.removed, json.dumps(self._remembered() | gone, indent=2, ensure_ascii=False) + "\n")
             held["models"] = [m for m in held.get("models", []) if m["id"] != name]
         self._save(data, before)

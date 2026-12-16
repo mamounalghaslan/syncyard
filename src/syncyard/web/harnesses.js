@@ -8,7 +8,7 @@ const put = model => act(() => api("harness/put", { model }))
 
 async function remove({ name, provider, state }) {
   const copy = state === "another copy"
-  const text = (copy ? `Only this copy, in Pi's provider ${provider}, is removed.` : "Pi's own settings for this model, such as its temperatures, go with it. The model file and its versions stay.")
+  const text = (copy ? `Only this copy, in Pi's provider ${provider}, is removed.` : "Pi's own settings for this model, such as its temperatures, come back if you add it again. The model file and its versions stay.")
     + " Pi's file is backed up first." + (!copy && name === pi().default ? "\n\nThis is Pi's default model, so pick another default in Pi afterwards." : "")
   if (await ask(`Remove ${name} from Pi?`, text, [["ok", "Remove", "danger"], ["stay", "Cancel"]]) === "ok") act(() => api("harness/remove", { name, provider }))
 }

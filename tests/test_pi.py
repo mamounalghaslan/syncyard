@@ -5,6 +5,7 @@ from pathlib import Path
 import pytest
 
 from syncyard.pi import HarnessError, Pi, Wanted
+from syncyard.scan import Thinking
 
 SAMPLE = Path(__file__).with_name("pi-models.json")
 
@@ -12,7 +13,7 @@ SAMPLE = Path(__file__).with_name("pi-models.json")
 @pytest.fixture
 def pi(tmp_path) -> Pi:
     shutil.copy(SAMPLE, tmp_path / "models.json")
-    return Pi(tmp_path / "models.json", tmp_path / "backups")
+    return Pi(tmp_path / "models.json", tmp_path / "state")
 
 
 def W(**changes) -> Wanted:
@@ -122,7 +123,7 @@ def test_broken_file_is_left_alone(pi, text):
 
 
 def test_missing_file(tmp_path):
-    pi = Pi(tmp_path / "no pi here" / "models.json", tmp_path / "b")
+    pi = Pi(tmp_path / "no pi here" / "models.json", tmp_path / "state")
     assert pi.entries() == []
     with pytest.raises(HarnessError, match="Pi's model list wasn't found"):
         pi.put(W())
@@ -139,7 +140,7 @@ def test_default_model(pi):
 
 
 def test_first_model_list(tmp_path):
-    pi = Pi(tmp_path / "models.json", tmp_path / "b")
+    pi = Pi(tmp_path / "models.json", tmp_path / "state")
     pi.put(W())
     assert [e.name for e in pi.entries()] == ["one"]
 
@@ -149,6 +150,89 @@ def test_entry_in_the_second_provider_on_a_port_stays_there(tmp_path):
     file.write_text(json.dumps({"providers": {
         "plain": {"baseUrl": "http://127.0.0.1:9931/v1", "models": []},
         "special": {"baseUrl": "http://localhost:9931/v1", "compat": {"k": 1}, "models": [{"id": "one", "contextWindow": 1}]}}}))
-    Pi(file, tmp_path / "b").put(W())
+    Pi(file, tmp_path / "state").put(W())
     providers = json.loads(file.read_text())["providers"]
     assert providers["plain"]["models"] == [] and providers["special"]["models"][0]["contextWindow"] == 32768
+
+
+def test_removed_then_added_keeps_its_settings(pi):
+    d = load(pi)
+    d["providers"]["local"]["models"][0] |= {"name": "Mine", "samplingParams": {"temperature": 0.3}, "compat": {"k": 1}}
+    pi.file.write_text(json.dumps(d))
+    before = load(pi)["providers"]["local"]["models"][0]
+    pi.remove("one", "local")
+    pi.put(W(context=4096, images=True, thinking=True, how=Thinking(True, ("low",))))
+    after = load(pi)["providers"]["local"]["models"][-1]
+    assert after == before | {"contextWindow": 4096, "input": ["text", "image"]}
+
+
+def test_removed_settings_also_come_back_on_another_port(pi):
+    old = load(pi)["providers"]["old"]["models"][0]
+    pi.remove("three", "old")
+    pi.put(W(name="three", context=16384))
+    assert load(pi)["providers"]["local"]["models"][-1] == old
+
+
+@pytest.mark.parametrize("text", ["{ nope", "[]", '{"one": 3}'])
+def test_unreadable_memory_of_removed_models(pi, text):
+    pi.removed.parent.mkdir()
+    pi.removed.write_text(text)
+    pi.put(W(name="new"))
+    pi.remove("one", "local")
+    pi.put(W())
+    assert {"new", "one"} <= {m["id"] for m in load(pi)["providers"]["local"]["models"]}
+
+
+def test_removing_nothing_is_not_remembered(pi):
+    pi.remove("cloud-model", "cloud")
+    pi.remove("nope", "local")
+    assert not pi.removed.exists()
+
+
+SWITCH = {"compat": {"thinkingFormat": "qwen-chat-template"}}
+VALUES = {"enable_thinking": {"$var": "thinking.enabled"}, "preserve_thinking": True, "reasoning_effort": {"$var": "thinking.effort"}}
+
+
+@pytest.mark.parametrize("how, levels, values", [
+    (Thinking(True, ("xhigh", "high", "low", "off")), {"minimal": None, "low": "low", "medium": None, "high": "high", "xhigh": "xhigh"}, VALUES),
+    (Thinking(True, ("xhigh", "medium", "low")), {"minimal": None, "low": "low", "medium": "medium", "high": None, "xhigh": "xhigh"}, VALUES),
+    (Thinking(True, ()), {"minimal": None, "low": None, "medium": None, "high": "high"}, None),
+    (Thinking(False, ("none", "low", "max")), {"off": "none", "minimal": None, "low": "low", "medium": None, "high": None, "max": "max"},
+     {"reasoning_effort": {"$var": "thinking.effort"}}),
+    (Thinking(False, ("low", "high")), {"off": None, "minimal": None, "low": "low", "medium": None, "high": "high"},
+     {"reasoning_effort": {"$var": "thinking.effort"}}),
+    (None, None, None),
+])
+def test_a_new_model_offers_only_levels_that_work(pi, how, levels, values):
+    pi.put(W(name="new", port=7777, thinking=True, how=how, options=SWITCH))
+    entry = load(pi)["providers"]["fake"]["models"][0]
+    assert entry.get("thinkingLevelMap") == levels
+    assert entry.get("compat") == (values and {"thinkingFormat": "chat-template", "chatTemplateKwargs": values})
+
+
+def test_levels_for_a_provider_that_names_them_itself(pi):
+    pi.put(W(name="new", port=7777, thinking=True, how=Thinking(True, ("low", "high")), options={"compat": {"thinkingFormat": "openai"}}))
+    entry = load(pi)["providers"]["fake"]["models"][0]
+    assert entry["thinkingLevelMap"]["low"] == "low" and "compat" not in entry
+
+
+def test_no_levels_for_a_model_without_thinking(pi):
+    pi.put(W(name="new", port=7777, thinking=False, how=Thinking(True, ("low",)), options=SWITCH))
+    assert "thinkingLevelMap" not in load(pi)["providers"]["fake"]["models"][0]
+
+
+def test_an_update_leaves_levels_alone(pi):
+    before = load(pi)
+    pi.put(W(context=4096, thinking=True, how=Thinking(True, ("low",))))
+    assert changed(before, load(pi)) == ["providers.local.models.0.contextWindow"]
+
+
+def test_a_model_that_comes_back_gets_levels_if_it_had_none(pi):
+    old = load(pi)["providers"]["old"]["models"][0] | {"reasoning": True}
+    d = load(pi)
+    d["providers"]["old"]["models"] = [old]
+    pi.file.write_text(json.dumps(d))
+    pi.remove("three", "old")
+    pi.put(W(name="three", context=16384, how=Thinking(True, ("low",))))
+    levels = {"minimal": None, "low": "low", "medium": None, "high": None}
+    assert load(pi)["providers"]["local"]["models"][-1] == old | {"thinkingLevelMap": levels}

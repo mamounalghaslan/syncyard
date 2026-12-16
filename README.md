@@ -90,7 +90,7 @@ Ollama and LM Studio don't fit: they keep their own model library and load model
 
 ## Harnesses
 
-Version 1 works with [Pi](https://pi.dev). Syncyard adds, updates and removes local models in Pi's `models.json`, and leaves everything else in it alone. The file is backed up before each change.
+Version 1 works with [Pi](https://pi.dev). Syncyard adds, updates and removes local models in Pi's `models.json`, and leaves everything else in it alone. The file is backed up before each change. A model that you remove and add again gets its Pi settings back, and a model that is new to Pi gets the thinking levels its GGUF file lists.
 
 Each harness is one small piece of code, like [pi.py](src/syncyard/pi.py).
 

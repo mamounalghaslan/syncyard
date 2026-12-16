@@ -41,7 +41,7 @@ class App:
 
     @property
     def pi(self) -> Pi:
-        return Pi(Path(home(self.store.data["harnesses"].get("pi", {}).get("file", "~/.pi/agent/models.json"))), self.store.state / "backups")
+        return Pi(Path(home(self.store.data["harnesses"].get("pi", {}).get("file", "~/.pi/agent/models.json"))), self.store.state)
 
     def _model(self, name: str, data: dict | None = None) -> dict:
         try:
@@ -329,7 +329,7 @@ class App:
     def _wanted(self, data: dict, model: str) -> Wanted:
         version, entry = self._told_version(data, model), data["models"][model]
         return Wanted(name=model, title=entry.get("title") or model, runtime=version["runtime"], thinking=entry.get("thinking", False),
-                      options=data["runtimes"][version["runtime"]].get("pi", {}), **self._told(data, model, version))
+                      how=scanner.thinking(self._path(data, model)), options=data["runtimes"][version["runtime"]].get("pi", {}), **self._told(data, model, version))
 
     def _chosen(self, data: dict, entries: list[Entry], model: str) -> Entry | None:
         return chosen(entries, model, data["runtimes"][self._told_version(data, model)["runtime"]]["port"])

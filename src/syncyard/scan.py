@@ -12,6 +12,16 @@ WEIGHTS = (".gguf", ".safetensors", ".onnx", ".pt", ".pth", ".ckpt", ".bin")
 UNFINISHED = (".incomplete", ".part", ".crdownload")
 SETTLED = 10  # seconds without a change before a file counts as complete
 PART = re.compile(r"-(\d{5})-of-(\d{5})$")
+# Where a chat template lists the efforts it takes: `effort not in ('high', 'low')`, or `effort_map = {"high": 0.9, ...}`
+EFFORTS = re.compile(r"effort\w*\s+(?:not\s+)?in\s*[\[(]([^\])]*)[\])]|effort\w*\s*=\s*\{([^}]*)\}")
+EFFORT = re.compile(r"""["'](none|off|minimal|low|medium|high|xhigh|max)["']""")
+
+
+@dataclass(frozen=True)
+class Thinking:
+    """How a model's thinking is controlled, as its chat template says."""
+    switch: bool  # it can be turned on and off
+    efforts: tuple[str, ...]  # the efforts it takes by name
 
 
 @dataclass
@@ -128,6 +138,20 @@ def own_context(path: Path) -> int | None:
         return None
     context = about.get(f"{about.get('general.architecture')}.context_length")
     return context if isinstance(context, int) else None
+
+
+def thinking(path: Path) -> Thinking | None:
+    """How thinking is controlled, or None if the file doesn't say."""
+    try:
+        template = _header(path, path.stat()).get("tokenizer.chat_template") if path.suffix == ".gguf" else None
+    except OSError:
+        return None
+    if not isinstance(template, str):
+        return None
+    lists = (a or b for a, b in EFFORTS.findall(template))
+    efforts = tuple(dict.fromkeys(word for words in lists for word in EFFORT.findall(words)))
+    switch = "enable_thinking" in template
+    return Thinking(switch, efforts) if switch or efforts else None
 
 
 def adopt(data: dict, found: Scan) -> bool:
