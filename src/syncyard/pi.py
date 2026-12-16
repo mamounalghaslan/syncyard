@@ -152,10 +152,10 @@ class Pi:
         else:
             target = next((key for key, port in self._local(data).items() if port == wanted.port), None)
         if target is None:
-            target, n = wanted.runtime, 1
+            target, n = f"syncyard-{wanted.runtime}", 1  # Pi has providers of its own, such as llama.cpp, and refuses a second one
             while target in providers:
                 n += 1
-                target = f"{wanted.runtime}-{n}"
+                target = f"syncyard-{wanted.runtime}-{n}"
             providers[target] = {"name": wanted.runtime, "baseUrl": f"http://127.0.0.1:{wanted.port}/v1", "api": "openai-completions",
                                  "apiKey": "none", **wanted.options, "models": []}
         if known:

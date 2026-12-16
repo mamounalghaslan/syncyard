@@ -221,7 +221,7 @@ def test_unknown_pi_entry(app):
 def test_max_tokens_note(app):
     app.harness_put("a")
     d = json.loads(app.pi.file.read_text())
-    d["providers"]["fake"]["models"][0] |= {"maxTokens": 32768, "contextWindow": 65536}
+    d["providers"]["syncyard-fake"]["models"][0] |= {"maxTokens": 32768, "contextWindow": 65536}
     app.pi.file.write_text(json.dumps(d))
     e = entry(app, "a")
     assert e["state"] == "out of date" and e["differences"] == [{"field": "Context", "from": 65536, "to": 2048}]

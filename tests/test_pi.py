@@ -70,16 +70,22 @@ def test_add_to_an_existing_provider(pi):
 
 def test_add_to_a_new_provider(pi):
     pi.put(W(name="new", title="New", port=7777, context=200000, images=True, thinking=True, options={"compat": {"x": 1}}))
-    p = load(pi)["providers"]["fake"]
+    p = load(pi)["providers"]["syncyard-fake"]
     assert (p["name"], p["baseUrl"], p["api"], p["compat"]) == ("fake", "http://127.0.0.1:7777/v1", "openai-completions", {"x": 1})
     assert p["models"][0] == {"id": "new", "name": "New", "reasoning": True, "input": ["text", "image"],
                               "contextWindow": 200000, "maxTokens": 32768}
 
 
+def test_a_new_provider_never_takes_a_name_pi_may_use_itself(pi):
+    pi.put(W(name="new", runtime="llama.cpp", port=7777))
+    assert "llama.cpp" not in load(pi)["providers"] and load(pi)["providers"]["syncyard-llama.cpp"]["name"] == "llama.cpp"
+
+
 def test_taken_provider_name(pi):
-    pi.put(W(name="new", runtime="cloud", port=7777))
-    d = load(pi)
-    assert [m["id"] for m in d["providers"]["cloud"]["models"]] == ["cloud-model"] and d["providers"]["cloud-2"]["models"][0]["id"] == "new"
+    pi.put(W(name="new", port=7777))
+    pi.put(W(name="newer", port=7778))
+    d = load(pi)["providers"]
+    assert d["syncyard-fake"]["models"][0]["id"] == "new" and d["syncyard-fake-2"]["models"][0]["id"] == "newer"
 
 
 def test_remove(pi):
@@ -205,20 +211,20 @@ VALUES = {"enable_thinking": {"$var": "thinking.enabled"}, "preserve_thinking": 
 ])
 def test_a_new_model_offers_only_levels_that_work(pi, how, levels, values):
     pi.put(W(name="new", port=7777, thinking=True, how=how, options=SWITCH))
-    entry = load(pi)["providers"]["fake"]["models"][0]
+    entry = load(pi)["providers"]["syncyard-fake"]["models"][0]
     assert entry.get("thinkingLevelMap") == levels
     assert entry.get("compat") == (values and {"thinkingFormat": "chat-template", "chatTemplateKwargs": values})
 
 
 def test_levels_for_a_provider_that_names_them_itself(pi):
     pi.put(W(name="new", port=7777, thinking=True, how=Thinking(True, ("low", "high")), options={"compat": {"thinkingFormat": "openai"}}))
-    entry = load(pi)["providers"]["fake"]["models"][0]
+    entry = load(pi)["providers"]["syncyard-fake"]["models"][0]
     assert entry["thinkingLevelMap"]["low"] == "low" and "compat" not in entry
 
 
 def test_no_levels_for_a_model_without_thinking(pi):
     pi.put(W(name="new", port=7777, thinking=False, how=Thinking(True, ("low",)), options=SWITCH))
-    assert "thinkingLevelMap" not in load(pi)["providers"]["fake"]["models"][0]
+    assert "thinkingLevelMap" not in load(pi)["providers"]["syncyard-fake"]["models"][0]
 
 
 def test_an_update_leaves_levels_alone(pi):
