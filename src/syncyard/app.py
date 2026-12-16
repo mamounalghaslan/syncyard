@@ -1,0 +1,407 @@
+"""Everything the page can do, and the one-second tick that keeps it all in step."""
+import copy
+import os
+import shlex
+import subprocess
+import threading
+import time
+from collections.abc import Iterator
+from contextlib import contextmanager
+from pathlib import Path
+
+from . import scan as scanner
+from .command import CommandError, build, errors, home
+from .config import Broken, Store
+from .pi import Entry, HarnessError, Pi, Wanted
+from .runner import Runner, RunnerError, Unit, find_program, gpu_memory, listening, ready, served_name
+
+GPU_EVERY = 2  # seconds between looks at the GPU
+
+
+class Refused(RuntimeError):
+    """Why something can't be done; the message is shown to the user."""
+
+
+class App:
+    def __init__(self, store: Store, runner: Runner):
+        self.store, self.runner = store, runner
+        self._turn = threading.Lock()  # held while a model is being started or stopped
+        self._run: Unit | None = None  # the run being followed
+        self._ready = ""  # the ID of the run that has finished loading
+        self._exited: Unit | None = None  # a run that ended before it was ready
+        self._notice: str | None = None
+        self._scan = scanner.Scan([], 0, 0, None)
+        self._gpu: tuple[float, tuple[int, int] | None] = (-GPU_EVERY, None)
+        self._version_texts: dict[tuple, str] = {}
+        self._revision, self._shown = 0, None
+        self._revision_lock = threading.Lock()
+
+    # ---- Looking things up
+
+    @property
+    def pi(self) -> Pi:
+        return Pi(Path(home(self.store.data["harnesses"].get("pi", {}).get("file", "~/.pi/agent/models.json"))), self.store.state / "backups")
+
+    def _model(self, name: str, data: dict | None = None) -> dict:
+        try:
+            return (data or self.store.data)["models"][name]
+        except KeyError:
+            raise Refused(f"There is no model called {name}.") from None
+
+    def _version(self, model: str, name: str, data: dict | None = None) -> dict:
+        for version in self._model(model, data)["versions"]:
+            if version["name"] == name:
+                return version
+        raise Refused(f"{model} has no version called {name}.")
+
+    def _runtime(self, name: str, data: dict | None = None) -> dict:
+        try:
+            return (data or self.store.data)["runtimes"][name]
+        except KeyError:
+            raise Refused(f"There is no runtime called {name}.") from None
+
+    @contextmanager
+    def _edit(self) -> Iterator[dict]:
+        try:
+            with self.store.edit() as data:
+                yield data
+        except ValueError as e:
+            # "place: problem" on each line; whoever pressed the button knows the place
+            raise Refused("\n".join(line.partition(": ")[2] or line for line in str(e).splitlines())) from None
+
+    @staticmethod
+    def _split(extra: str) -> list[str]:
+        try:
+            return shlex.split(extra)
+        except ValueError:
+            raise Refused("A quote isn't closed") from None
+
+    # ---- Starting and stopping
+
+    def start(self, model: str, version: str) -> None:
+        if not self._turn.acquire(blocking=False):
+            raise Refused("A model is already starting. Stop it first, or wait until it's ready.")
+        try:
+            self.store.refresh()
+            data, unit = self.store.data, self.runner.status()
+            if unit.state == "on" and not self._is_ready(unit):
+                raise Refused("A model is already starting. Stop it first, or wait until it's ready.")
+            saved = self._version(model, version, data)
+            command = build(data, model, saved["runtime"], saved["settings"], saved.get("extraArguments", []))
+            if not self._path(data, model).exists():
+                raise Refused(f"{model}'s file is missing: {data['models'][model]['file']}")
+            if not find_program(command.argv[0]):
+                raise Refused(f"{command.argv[0]} wasn't found. Check the program on the Runtimes page.")
+            if outside := self._outside(unit):
+                raise Refused(f"{outside['model'] or 'Something'} is already running on port {outside['port']}, and Syncyard "
+                              "didn't start it. Stop it where you started it, then try again.")
+            self._notice = self._exited = self._run = None
+            if unit.state != "off":
+                self.runner.stop()
+            invocation = self.runner.start(command, model, version, saved["runtime"])
+            self._run = Unit("on", model, version, saved["runtime"], command.port, command.digest, time.time(), invocation)
+        finally:
+            self._turn.release()
+
+    def stop(self) -> None:
+        with self._turn:
+            self._notice = self._exited = self._run = None
+            self.runner.stop()
+
+    def tick(self) -> None:
+        """Pick up edits to the setup file, and follow the model from loading to ready."""
+        self.store.refresh()
+        if not self._turn.acquire(blocking=False):
+            return
+        try:
+            unit = self.runner.status()
+            if unit.state == "on":
+                self._run = unit
+                if not self._is_ready(unit) and ready(unit.port, self._ready_address(unit)):
+                    self._finish(unit)
+            elif unit.state == "off" and self._run:
+                if self._run.invocation != self._ready:
+                    self._exited = self._run
+                self._run = None
+        finally:
+            self._turn.release()
+
+    def _is_ready(self, unit: Unit) -> bool:
+        return unit.invocation == self._ready
+
+    def _ready_address(self, unit: Unit) -> str:
+        return self.store.data["runtimes"].get(unit.runtime, {}).get("ready", "/health")
+
+    def _finish(self, unit: Unit) -> None:
+        """The model answers: this version is now the one harnesses are told about."""
+        self._ready = unit.invocation
+        try:
+            with self._edit() as data:
+                entry, version = data["models"].get(unit.model), self._running_version(unit, data)
+                if not entry or not version:
+                    return
+                entry["current"] = version["name"]
+                if unit.model in data["harnesses"].get("pi", {}).get("models", []):
+                    try:
+                        self.pi.put(self._wanted(data, unit.model))
+                    except HarnessError as e:
+                        self._notice = f"The model runs, but Pi wasn't updated. {e}"
+        except (Refused, Broken, OSError) as e:
+            self._notice = f"The model runs, but that couldn't be saved. {e}"
+
+    def _running_version(self, unit: Unit, data: dict) -> dict | None:
+        """The saved version that runs, also after it was renamed."""
+        versions = data["models"].get(unit.model, {}).get("versions", [])
+        return next((v for v in versions if v["name"] == unit.version), None) or next(
+            (v for v in versions if self._digest(data, unit.model, v) == unit.digest), None)
+
+    @staticmethod
+    def _digest(data: dict, model: str, version: dict) -> str:
+        try:
+            return build(data, model, version["runtime"], version["settings"], version.get("extraArguments", [])).digest
+        except CommandError:
+            return ""
+
+    def _outside(self, unit: Unit) -> dict | None:
+        """A server on one of the described ports that Syncyard didn't start."""
+        for name, runtime in self.store.data["runtimes"].items():
+            port = runtime["port"]
+            if not (unit.state == "on" and unit.port == port) and listening(port):
+                return {"model": served_name(port) or "", "runtime": name, "port": port}
+        return None
+
+    # ---- What the page shows
+
+    def state(self) -> dict:
+        data, unit = self.store.data, self.runner.status()
+        shown = {"state": "off", "model": "", "title": "", "version": "", "runtime": "", "port": 0, "page": "/", "since": 0,
+                 "older": False, "canRestart": False, "log": []}
+        run = unit if unit.state != "off" else self._exited
+        if run:
+            version = self._running_version(run, data)
+            shown |= {"model": run.model, "title": data["models"].get(run.model, {}).get("title") or run.model, "runtime": run.runtime,
+                      "version": version["name"] if version else run.version, "port": run.port, "since": run.since}
+        if unit.state == "on":
+            older = not version or self._digest(data, run.model, version) != run.digest
+            shown |= {"state": "running" if self._is_ready(unit) else "loading", "older": older, "canRestart": older and bool(version)}
+        elif run:
+            shown |= {"state": "failed", "log": self.runner.log(run.invocation), "canRestart": bool(version)}
+        elif outside := self._outside(unit):
+            shown |= {"state": "outside", "title": outside["model"]} | outside
+        shown["page"] = data["runtimes"].get(shown["runtime"], {}).get("page", "/")
+        gpu = self._gpu_memory()
+        return shown | {"gpu": {"used": gpu[0], "total": gpu[1]} if gpu else None, "notice": self._notice,
+                        "configError": self.store.error, "revision": self._current_revision()}
+
+    def _gpu_memory(self) -> tuple[int, int] | None:
+        if time.monotonic() - self._gpu[0] >= GPU_EVERY:
+            self._gpu = (time.monotonic(), gpu_memory())
+        return self._gpu[1]
+
+    def _current_revision(self) -> int:
+        def stamp(path: Path):
+            try:
+                s = path.stat()
+                return s.st_mtime_ns, s.st_size, s.st_ino
+            except OSError:
+                return None
+        file = self.pi.file
+        with self._revision_lock:
+            shown = (id(self.store.data), self.store.error, id(self._scan), stamp(file), stamp(file.with_name("settings.json")))
+            if shown != self._shown:
+                # Keep what was compared, so its id can't be given to something new
+                self._shown, self._kept = shown, (self.store.data, self._scan)
+                self._revision += 1
+            return self._revision
+
+    def overview(self) -> dict:
+        data, found = self.store.data, {m.file: m for m in self._scan.models}
+        try:
+            entries, error = self.pi.entries(), None
+        except HarnessError as e:
+            entries, error = [], str(e)
+        linked = data["harnesses"].get("pi", {}).get("models", [])
+        by_name = {e.name: e for e in entries}
+        models = []
+        for name, entry in data["models"].items():
+            if entry.get("hidden"):
+                continue
+            path, seen = self._path(data, name), found.get(entry["file"])
+            exists = path.exists()
+            models.append({
+                "name": name, "title": entry.get("title") or name, "file": entry["file"], "missing": not exists,
+                "size": seen.size if seen else path.stat().st_size if exists else 0,
+                "new": "current" not in entry, "thinking": entry.get("thinking", False), "companions": entry.get("companions", {}),
+                "runtimes": scanner.openers(Path(entry["file"]), data["runtimes"]), "current": entry.get("current"),
+                "versions": [{"extraArguments": []} | v | {"told": self._told(data, name, v)} for v in entry["versions"]],
+                "harness": {"in": name in by_name, "linked": name in linked,
+                            "differences": self._differences(data, name, by_name[name]) if name in by_name else []}})
+        pi = {"file": str(self.pi.file), "error": error, "default": self.pi.default_model(),
+              "entries": [self._row(data, e, linked) for e in entries]
+              + [{"name": name, "model": name, "runtime": self._told_version(data, name)["runtime"], "context": 0, "state": "not in Pi yet",
+                  "differences": [], "note": ""} for name in linked if name not in by_name and not error]}
+        runtimes = {name: r | {"program": r["command"][0], "programFound": bool(find_program(home(r["command"][0]))),
+                               "versionText": self._version_text(r)} for name, r in data["runtimes"].items()}
+        return {"configFile": str(self.store.path), "modelDirectory": data["modelDirectory"], "directoryError": self._scan.error,
+                "unopened": self._scan.unopened, "downloading": self._scan.downloading, "runtimes": runtimes, "models": models,
+                "harnesses": {"pi": pi}}
+
+    def _version_text(self, runtime: dict) -> str:
+        command = [home(item) for item in runtime.get("versionCommand", [])]
+        # The program being run is the one the command names, wherever it was pointed at
+        if command and runtime["versionCommand"][0] == Path(runtime["command"][0]).name:
+            command[0] = home(runtime["command"][0])
+        program = find_program(command[0]) if command else None
+        if not program:
+            return ""
+        key = (program, os.stat(program).st_mtime_ns, *command[1:])
+        if key not in self._version_texts:
+            environment = os.environ | {k: home(v) for k, v in runtime.get("environment", {}).items()}
+            try:
+                done = subprocess.run([program, *command[1:]], capture_output=True, text=True, timeout=5, env=environment)
+                lines = (done.stdout.strip() or done.stderr.strip()).splitlines()
+            except (OSError, subprocess.TimeoutExpired):
+                lines = []
+            self._version_texts[key] = lines[0][:100] if lines else ""
+        return self._version_texts[key]
+
+    # ---- Versions
+
+    def preview(self, model: str, runtime: str, settings: dict, extra: str) -> dict:
+        data = self.store.data
+        self._model(model, data), self._runtime(runtime, data)
+        problems = {}
+        try:
+            arguments = self._split(extra)
+        except Refused as e:
+            arguments, problems = [], {"extraArguments": str(e)}
+        problems = errors(data, model, runtime, settings, arguments) | problems
+        good = {k: v for k, v in settings.items() if k not in problems}
+        return {"command": build(data, model, runtime, good, [] if "extraArguments" in problems else arguments).argv, "errors": problems}
+
+    def save_version(self, model: str, name: str, runtime: str, settings: dict, extra: str) -> str:
+        arguments = self._split(extra)
+        with self._edit() as data:
+            entry = self._model(model, data)
+            self._runtime(runtime, data)
+            settings = {k: v for k, v in settings.items() if v != "" and v is not None}
+            try:
+                build(data, model, runtime, settings, arguments)
+            except CommandError as e:
+                raise Refused(str(e)) from None
+            taken, name, n = {v["name"].casefold() for v in entry["versions"]}, name.strip(), len(entry["versions"]) + 1
+            if not name:
+                while f"version {n}" in taken:
+                    n += 1
+                name = f"Version {n}"
+            entry["versions"].append({"name": name, "runtime": runtime, "settings": settings, "extraArguments": arguments})
+        return name
+
+    def rename_version(self, model: str, old: str, new: str) -> None:
+        with self._edit() as data:
+            self._version(model, old, data)["name"] = new.strip()
+            if data["models"][model].get("current") == old:
+                data["models"][model]["current"] = new.strip()
+
+    # ---- Harnesses
+
+    def _told_version(self, data: dict, model: str) -> dict:
+        """The version harnesses are told about: the one last started, or else the newest."""
+        versions = data["models"][model]["versions"]
+        return next((v for v in versions if v["name"] == data["models"][model].get("current")), versions[-1])
+
+    def _told(self, data: dict, model: str, version: dict) -> dict:
+        """What a harness would be told about this version."""
+        described = data["runtimes"][version["runtime"]]
+        context = version["settings"].get("context")
+        if not context:  # left to the runtime, which then uses the model's own
+            own = next((m.context for m in self._scan.models if m.file == data["models"][model]["file"]), None)
+            context = own or described["settings"].get("context", {}).get("default", 32768)
+        return {"port": described["port"], "context": int(context), "images": version["settings"].get("images", "off") not in ("off", "")}
+
+    def _wanted(self, data: dict, model: str) -> Wanted:
+        version, entry = self._told_version(data, model), data["models"][model]
+        return Wanted(name=model, title=entry.get("title") or model, runtime=version["runtime"], thinking=entry.get("thinking", False),
+                      options=data["runtimes"][version["runtime"]].get("pi", {}), **self._told(data, model, version))
+
+    def _differences(self, data: dict, model: str, entry: Entry) -> list[dict]:
+        told = self._told(data, model, self._told_version(data, model))
+        return [{"field": label, "from": getattr(entry, key), "to": told[key]}
+                for key, label in (("port", "Port"), ("context", "Context"), ("images", "Images")) if getattr(entry, key) != told[key]]
+
+    def _row(self, data: dict, entry: Entry, linked: list[str]) -> dict:
+        runtime = next((name for name, r in data["runtimes"].items() if r["port"] == entry.port), f"port {entry.port}")
+        row = {"name": entry.name, "model": None, "runtime": runtime, "context": entry.context, "state": "no model file", "differences": [], "note": ""}
+        if entry.name not in data["models"]:
+            return row
+        differences = self._differences(data, entry.name, entry)
+        if entry.max_tokens and entry.max_tokens > self._told(data, entry.name, self._told_version(data, entry.name))["context"]:
+            row["note"] = f"Pi's output limit for it, {entry.max_tokens:,}, is larger than the context"
+        return row | {"model": entry.name, "differences": differences,
+                      "state": "not synced" if entry.name not in linked else "out of date" if differences else "matches"}
+
+    def harness_put(self, model: str) -> None:
+        with self._edit() as data:
+            self._model(model, data)
+            self.pi.put(self._wanted(data, model))
+            models = data["harnesses"].setdefault("pi", {"file": "~/.pi/agent/models.json", "models": []})["models"]
+            if model not in models:
+                models.append(model)
+
+    def harness_update_all(self) -> None:
+        with self._edit() as data:
+            for model in data["harnesses"].get("pi", {}).get("models", []):
+                self.pi.put(self._wanted(data, model))
+
+    def harness_remove(self, name: str) -> None:
+        with self._edit() as data:
+            self.pi.remove(name)
+            models = data["harnesses"].get("pi", {}).get("models", [])
+            if name in models:
+                models.remove(name)
+
+    # ---- Setup
+
+    def save_runtime(self, name: str, program: str, port: int) -> None:
+        with self._edit() as data:
+            runtime = self._runtime(name, data)
+            runtime["command"][0], runtime["port"] = program.strip(), port
+
+    def add_runtime(self, name: str, command: str, port: int, opens: str, ready: str) -> None:
+        name, parts = name.strip(), self._split(command)
+        if not name:
+            raise Refused("The runtime needs a name.")
+        with self._edit() as data:
+            if name.casefold() in (n.casefold() for n in data["runtimes"]):
+                raise Refused(f"There is already a runtime called {name}.")
+            data["runtimes"][name] = {"command": parts, "environment": {}, "port": port, "opens": opens.replace(",", " ").split(),
+                                      "ready": ready.strip() or "/health", "page": "/", "settings": {}}
+        self.rescan()
+
+    def set_model_directory(self, path: str) -> None:
+        if not path.strip() or not Path(home(path.strip())).is_dir():
+            raise Refused(f"{path.strip() or 'That'} isn't a directory on this PC.")
+        with self._edit() as data:
+            data["modelDirectory"] = path.strip()
+        self.rescan()
+
+    def restore_config(self) -> None:
+        self.store.restore()
+
+    def rescan(self) -> None:
+        data = self.store.data
+        if not data["modelDirectory"]:
+            return
+        found = scanner.scan(Path(home(data["modelDirectory"])), data["runtimes"], time.time())
+        if found != self._scan:
+            self._scan = found
+        if not self.store.error and scanner.adopt(copy.deepcopy(data), found):
+            try:
+                with self._edit() as latest:
+                    scanner.adopt(latest, found)
+            except (Refused, Broken):
+                pass  # the file was changed meanwhile; the next scan tries again
+
+    @staticmethod
+    def _path(data: dict, model: str) -> Path:
+        return Path(home(data["modelDirectory"]), data["models"][model]["file"])

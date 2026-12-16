@@ -1,0 +1,351 @@
+import json
+import os
+import subprocess
+import sys
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+import pytest
+from conftest import FAKE_SERVER, put, wait
+
+from syncyard.app import App, Refused
+from syncyard.config import Broken, Store
+from syncyard.runner import Runner, listening
+
+
+@pytest.fixture
+def app(store):
+    file = Path(store.data["harnesses"]["pi"]["file"])
+    file.parent.mkdir()
+    file.write_text('{"providers": {}}')
+    runner = Runner(f"syncyard-test-{os.getpid()}.service")
+    yield App(store, runner)
+    runner.stop()
+
+
+def pi(app) -> dict:
+    return {e.name: e for e in app.pi.entries()}
+
+
+def settle(app) -> dict:
+    def done():
+        app.tick()
+        return app.state()["state"] != "loading"
+    wait(done)
+    return app.state()
+
+
+def edit(app, change) -> None:
+    data = json.loads(app.store.path.read_text())
+    change(data)
+    put(app.store.path, json.dumps(data))
+    app.tick()
+
+
+def model(app, name: str) -> dict:
+    return next(m for m in app.overview()["models"] if m["name"] == name)
+
+
+def entry(app, name: str) -> dict:
+    return next(e for e in app.overview()["harnesses"]["pi"]["entries"] if e["name"] == name)
+
+
+def test_start_updates_current_and_pi(app):
+    app.harness_put("a")
+    app.save_version("a", "Big", "fake", {"context": 4096}, "")
+    assert pi(app)["a"].context == 2048
+    app.start("a", "Big")
+    s = app.state()
+    assert (s["state"], s["title"], s["version"], s["runtime"]) == ("loading", "A", "Big", "fake") and pi(app)["a"].context == 2048
+    s = settle(app)
+    assert s["state"] == "running" and not s["older"] and s["port"] == app.store.data["runtimes"]["fake"]["port"] and s["page"] == "/"
+    assert app.store.data["models"]["a"]["current"] == "Big" and pi(app)["a"].context == 4096
+
+
+def test_start_never_adds_to_pi(app):
+    app.start("a", "First")
+    settle(app)
+    assert "a" not in pi(app) and app.state()["notice"] is None
+
+
+def test_never_started_model_uses_newest_version(app):
+    app.save_version("a", "Big", "fake", {"context": 4096}, "")
+    app.harness_put("a")
+    assert pi(app)["a"].context == 4096
+
+
+def test_second_model_replaces_first(app):
+    app.start("a", "First")
+    first = settle(app)
+    app.start("b", "First")
+    second = settle(app)
+    assert (first["model"], second["model"], second["state"]) == ("a", "b", "running")
+
+
+def test_failed_start_changes_nothing(app):
+    app.harness_put("a")
+    app.save_version("a", "Bad", "fake", {"context": 4096, "fail": 3}, "")
+    app.start("a", "Bad")
+    s = settle(app)
+    assert s["state"] == "failed" and "boom" in s["log"] and s["version"] == "Bad"
+    assert "current" not in app.store.data["models"]["a"] and pi(app)["a"].context == 2048
+    app.stop()
+    assert app.state()["state"] == "off"
+
+
+def test_clean_exit_before_ready_is_a_failure(app):
+    app.save_version("a", "Bad", "fake", {"fail": 0}, "")
+    app.start("a", "Bad")
+    s = settle(app)
+    assert s["state"] == "failed" and s["model"] == "a"
+    wait(lambda: "boom" in app.state()["log"])
+
+
+def test_missing_program_leaves_the_running_model(app):
+    app.start("a", "First")
+    settle(app)
+    edit(app, lambda d: d["runtimes"]["fake"]["command"].__setitem__(0, "no-such-program"))
+    with pytest.raises(Refused, match="no-such-program"):
+        app.start("b", "First")
+    assert app.state()["model"] == "a" and app.state()["state"] == "running"
+
+
+def test_missing_file_is_refused(app):
+    Path(app.store.data["modelDirectory"], "a.fake").unlink()
+    with pytest.raises(Refused, match="file is missing"):
+        app.start("a", "First")
+
+
+def test_double_start(app):
+    app.save_version("a", "Slow", "fake", {"delay": 3}, "")
+    with ThreadPoolExecutor() as pool:
+        results = [f.exception() for f in [pool.submit(app.start, "a", "Slow") for _ in range(2)]]
+    assert sum(r is None for r in results) == 1 and "already starting" in str(next(r for r in results if r))
+
+
+def test_stop_while_loading(app):
+    app.save_version("a", "Slow", "fake", {"delay": 30}, "")
+    app.start("a", "Slow")
+    app.tick()
+    app.stop()
+    app.tick()
+    assert app.state()["state"] == "off" and "current" not in app.store.data["models"]["a"]
+
+
+@pytest.fixture
+def outside(app):
+    port = app.store.data["runtimes"]["fake"]["port"]
+    process = subprocess.Popen([sys.executable, FAKE_SERVER, "--file", "x", "--name", "theirs", "--port", str(port)], stdout=subprocess.DEVNULL)
+    wait(lambda: listening(port))
+    yield process
+    process.kill()
+    process.wait()
+
+
+def test_outside_server_blocks_start(app, outside):
+    s = app.state()
+    assert (s["state"], s["model"], s["runtime"]) == ("outside", "theirs", "fake")
+    with pytest.raises(Refused, match="theirs"):
+        app.start("a", "First")
+    app.stop()
+    assert outside.poll() is None
+
+
+def test_new_backend_finds_the_model(app):
+    app.save_version("a", "Slow", "fake", {"delay": 1}, "")
+    app.harness_put("b")
+    app.harness_put("a")
+    app.start("a", "Slow")
+    again = App(Store(app.store.path, app.store.state), app.runner)
+    assert again.state()["state"] == "loading"
+    assert settle(again)["state"] == "running" and again.store.data["models"]["a"]["current"] == "Slow"
+
+
+def test_json_edit_never_acts(app):
+    app.start("a", "First")
+    settle(app)
+    before = app.runner.status().invocation
+
+    def change(d):
+        d["models"]["a"]["versions"][0]["settings"]["context"] = 8192
+        d["harnesses"]["pi"]["models"].append("b")
+    edit(app, change)
+    s = app.state()
+    assert app.runner.status().invocation == before and s["older"] and s["canRestart"] and "b" not in pi(app)
+    assert entry(app, "b")["state"] == "not in Pi yet"
+    app.start(s["model"], s["version"])
+    assert not settle(app)["older"]
+
+
+def test_running_version_removed(app):
+    app.start("a", "First")
+    settle(app)
+    edit(app, lambda d: d["models"]["a"].update(current="X", versions=[{"name": "X", "runtime": "fake", "settings": {"context": 4096}}]))
+    s = app.state()
+    assert s["version"] == "First" and s["older"] and not s["canRestart"]
+    edit(app, lambda d: d["models"].pop("a"))
+    s = app.state()
+    assert s["model"] == "a" and s["older"] and not s["canRestart"]
+    app.stop()
+    assert app.state()["state"] == "off"
+
+
+def test_renaming_the_running_version(app):
+    app.start("a", "First")
+    settle(app)
+    app.rename_version("a", "First", "Daily")
+    s = app.state()
+    assert s["version"] == "Daily" and not s["older"] and app.store.data["models"]["a"]["current"] == "Daily"
+
+
+def test_pi_problem_after_start_is_a_notice(app):
+    app.harness_put("a")
+    app.start("a", "First")
+    app.pi.file.write_text("{ nope")
+    s = settle(app)
+    assert s["state"] == "running" and "Pi" in s["notice"]
+    assert "Pi" in app.overview()["harnesses"]["pi"]["error"]
+
+
+def test_unknown_pi_entry(app):
+    app.harness_put("a")
+    app.harness_put("b")
+    edit(app, lambda d: (d["models"].pop("b"), d["harnesses"]["pi"]["models"].remove("b")))
+    assert entry(app, "b")["state"] == "no model file"
+    app.harness_remove("b")
+    assert list(pi(app)) == ["a"]
+
+
+def test_max_tokens_note(app):
+    app.harness_put("a")
+    d = json.loads(app.pi.file.read_text())
+    d["providers"]["fake"]["models"][0] |= {"maxTokens": 32768, "contextWindow": 65536}
+    app.pi.file.write_text(json.dumps(d))
+    e = entry(app, "a")
+    assert e["state"] == "out of date" and e["differences"] == [{"field": "Context", "from": 65536, "to": 2048}]
+    app.harness_update_all()
+    e = entry(app, "a")
+    assert pi(app)["a"].context == 2048 and pi(app)["a"].max_tokens == 32768 and e["state"] == "matches" and "32,768" in e["note"]
+
+
+def test_entry_that_was_there_before(app):
+    app.harness_put("a")
+    edit(app, lambda d: d["harnesses"]["pi"].update(models=[]))
+    assert entry(app, "a")["state"] == "not synced"
+    app.harness_put("a")
+    assert entry(app, "a")["state"] == "matches"
+
+
+def test_harness_remove(app):
+    app.harness_put("a")
+    app.harness_remove("a")
+    assert pi(app) == {} and app.store.data["harnesses"]["pi"]["models"] == []
+
+
+def test_nothing_reaches_pi_while_the_setup_is_broken(app):
+    put(app.store.path, "{ nope")
+    with pytest.raises(Broken):
+        app.harness_put("a")
+    assert pi(app) == {} and "line 1" in (app.tick() or app.state()["configError"])
+    app.restore_config()
+    assert app.state()["configError"] is None
+
+
+def test_versions(app):
+    assert app.save_version("a", "", "fake", {"context": 4096, "delay": ""}, "--x 'a b'") == "Version 2"
+    assert app.store.data["models"]["a"]["versions"][1] == {
+        "name": "Version 2", "runtime": "fake", "settings": {"context": 4096}, "extraArguments": ["--x", "a b"]}
+    with pytest.raises(Refused, match="already"):
+        app.save_version("a", "first", "fake", {}, "")
+    with pytest.raises(Refused, match="Context: Must be a number"):
+        app.save_version("a", "New", "fake", {"context": "x"}, "")
+    app.rename_version("a", "First", "Daily")
+    assert app.store.data["models"]["a"]["versions"][0]["name"] == "Daily"
+    with pytest.raises(Refused, match="already"):
+        app.rename_version("a", "Daily", "version 2")
+    app.rename_version("a", "Daily", "daily")
+
+
+def test_preview(app):
+    good = app.preview("a", "fake", {"context": 4096}, "--x 1")
+    assert good["command"][-4:] == ["--context", "4096", "--x", "1"] and good["errors"] == {}
+    bad = app.preview("a", "fake", {"context": "x", "delay": 1}, "--x '")
+    assert set(bad["errors"]) == {"context", "extraArguments"} and bad["command"][-2:] == ["--delay", "1"]
+
+
+def test_unknown_names_are_refused(app):
+    for act in (lambda: app.start("zz", "First"), lambda: app.start("a", "zz"), lambda: app.preview("zz", "fake", {}, ""),
+                lambda: app.preview("a", "zz", {}, ""), lambda: app.save_version("zz", "x", "fake", {}, ""),
+                lambda: app.rename_version("a", "zz", "x"), lambda: app.harness_put("zz"), lambda: app.save_runtime("zz", "x", 5000)):
+        with pytest.raises(Refused, match="zz"):
+            act()
+
+
+def test_runtimes(app):
+    port = app.store.data["runtimes"]["fake"]["port"]
+    app.add_runtime("other", "srv --file '{file}' --port {port}", port + 1, "*.fake, *.x", "/ready")
+    r = app.store.data["runtimes"]["other"]
+    assert r["command"] == ["srv", "--file", "{file}", "--port", "{port}"] and r["opens"] == ["*.fake", "*.x"] and r["ready"] == "/ready"
+    assert model(app, "a")["runtimes"] == ["fake", "other"]
+    with pytest.raises(Refused, match="already"):
+        app.add_runtime("other", "x {file}", port + 2, "*.y", "/")
+    with pytest.raises(Refused, match="already used by fake"):
+        app.add_runtime("third", "x {file}", port, "*.y", "/")
+    with pytest.raises(Refused, match="{file}"):
+        app.add_runtime("third", "x", port + 2, "*.y", "/")
+    app.save_runtime("other", "srv2", port + 3)
+    r = app.store.data["runtimes"]["other"]
+    assert r["command"][0] == "srv2" and r["port"] == port + 3
+    shown = app.overview()["runtimes"]
+    assert shown["other"]["programFound"] is False and shown["fake"]["programFound"] is True
+
+
+def test_version_text(app):
+    edit(app, lambda d: d["runtimes"]["fake"].update(versionCommand=[sys.executable, "-c", "print('v1.2')"]))
+    assert app.overview()["runtimes"]["fake"]["versionText"] == "v1.2"
+
+
+def test_new_missing_and_hidden_models(app):
+    folder = Path(app.store.data["modelDirectory"])
+    (folder / "a.fake").unlink()
+    (folder / "fresh.fake").touch()
+    os.utime(folder / "fresh.fake", (1, 1))
+    revision = app.state()["revision"]
+    app.rescan()
+    assert app.state()["revision"] > revision and model(app, "a")["missing"] and not model(app, "b")["missing"]
+    assert model(app, "fresh")["new"] and "fresh" in json.loads(app.store.path.read_text())["models"]
+    app.start("fresh", "Starting settings")
+    settle(app)
+    assert not model(app, "fresh")["new"]
+    edit(app, lambda d: d["models"]["b"].update(hidden=True))
+    assert "b" not in [m["name"] for m in app.overview()["models"]]
+
+
+def test_unreadable_directory_keeps_everything(app):
+    before = app.store.path.read_text()
+    edit(app, lambda d: d.update(modelDirectory="/no/such/place"))
+    app.rescan()
+    assert app.overview()["directoryError"] and len(app.overview()["models"]) == 2 and before
+
+
+def test_set_model_directory(app, tmp_path):
+    with pytest.raises(Refused, match="isn't a directory"):
+        app.set_model_directory(str(tmp_path / "gone"))
+    (tmp_path / "other").mkdir()
+    (tmp_path / "other/c.fake").touch()
+    os.utime(tmp_path / "other/c.fake", (1, 1))
+    app.set_model_directory(str(tmp_path / "other"))
+    assert model(app, "c")["new"]
+
+
+def test_revision_follows_pi(app):
+    revision = app.state()["revision"]
+    assert app.state()["revision"] == revision
+    put(app.pi.file, '{"providers": { }}')
+    assert app.state()["revision"] > revision
+
+
+def test_context_left_to_the_model(app):
+    app.save_version("a", "Auto", "fake", {"context": ""}, "")
+    app.harness_put("a")
+    assert pi(app)["a"].context == 2048

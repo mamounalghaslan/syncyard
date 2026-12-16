@@ -68,14 +68,14 @@ def scan(directory: Path, runtimes: dict, now: float) -> Scan:
         return Scan([], 0, 0, f"The model directory can't be read: {e.strerror}")
     files = _files(directory)
     downloading = {p for p, s in files.items() if p.suffix in UNFINISHED or 0 <= now - s.st_mtime < SETTLED}
-    downloading = {p for p in downloading if p.suffix in UNFINISHED + WEIGHTS or _openers(p, runtimes)}
+    downloading = {p for p in downloading if p.suffix in UNFINISHED + WEIGHTS or openers(p, runtimes)}
     facts = {p: _header(p, s) for p, s in files.items() if p.suffix == ".gguf" and p not in downloading}
     images = {p.parent: p for p in sorted(facts, reverse=True) if facts[p].get("general.type") == "mmproj"}
     used, models = set(images.values()) | {p for p in facts if facts[p].get("general.type") == "mmproj"}, []
 
     for path in sorted(files):
-        openers = _openers(path, runtimes)
-        if not openers or path in downloading or path in used:
+        runs_on = openers(path, runtimes)
+        if not runs_on or path in downloading or path in used:
             continue
         parts, part = [path], PART.search(path.stem)
         if part:
@@ -88,7 +88,7 @@ def scan(directory: Path, runtimes: dict, now: float) -> Scan:
         about = facts.get(path, {})
         if path.suffix == ".gguf" and not (about.get("general.type") == "model" and "tokenizer.chat_template" in about):
             continue
-        if any("{folder}" in item for r in openers for item in runtimes[r]["command"]):
+        if any("{folder}" in item for r in runs_on for item in runtimes[r]["command"]):
             parts = [p for p in files if path.parent in p.parents]
         used.update(parts)
         template = about.get("tokenizer.chat_template")
@@ -99,7 +99,7 @@ def scan(directory: Path, runtimes: dict, now: float) -> Scan:
         models.append(Found(
             file=str(path.relative_to(directory)), size=sum(files[p].st_size for p in parts),
             title=stem.replace("-", " "), name=re.sub(r"[^\w.]+", "-", stem.lower()).strip("-") or "model",
-            runtimes=openers, companions={"mmproj": str(image.relative_to(directory))} if image else {},
+            runtimes=runs_on, companions={"mmproj": str(image.relative_to(directory))} if image else {},
             thinking=template is None or "enable_thinking" in template or "reasoning_effort" in template,
             context=about.get(f"{about.get('general.architecture')}.context_length")))
 
@@ -108,7 +108,7 @@ def scan(directory: Path, runtimes: dict, now: float) -> Scan:
     return Scan(models, len(downloading), len(unopened), None)
 
 
-def _openers(path: Path, runtimes: dict) -> list[str]:
+def openers(path: Path, runtimes: dict) -> list[str]:
     return [name for name, r in runtimes.items() if any(fnmatch(path.name, pattern) for pattern in r["opens"])]
 
 
