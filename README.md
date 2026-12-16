@@ -1,1 +1,114 @@
-# Syncyard
+<picture><img src="src/syncyard/web/logo.svg" alt="Syncyard" width="320"></picture>
+
+Syncyard connects the models on your disk, the runtimes that run them, and the harnesses that use them. Set a model up once, and all three stay in agreement.
+
+![The Models page: a list of models, the settings of one, and its saved versions](docs/screenshot.png)
+
+## Why
+
+Some tools run models, and others edit harness settings. With one of each, details such as the context size get typed by hand in two or three places, and drift apart.
+
+With Syncyard you:
+
+1. Download a model into your model directory. Syncyard finds it and matches it to a runtime that can open it.
+2. Pick settings, save them under a name, and press Start.
+3. Add it to your harness once. From then on, every Start keeps the harness right: address, context size and image support.
+
+Nothing loads until you press Start.
+
+## How it works
+
+![Syncyard finds models, starts runtime servers and updates harnesses. Harnesses talk to the runtime servers directly.](docs/diagram.svg)
+
+Syncyard is a small Python service with a plain web page, and no dependencies. A running model is its own systemd unit, so closing Syncyard interrupts nothing.
+
+It assumes all your models are in a single directory; subfolders are fine. It never moves, renames or deletes anything there.
+
+## Install
+
+You need Linux with systemd, [uv](https://docs.astral.sh/uv/), and at least one runtime.
+
+```sh
+uv tool install git+https://github.com/mamounalghaslan/syncyard
+syncyard install
+```
+
+Then open <http://127.0.0.1:9930>. The first time, it asks where your models are.
+
+`syncyard install` makes a service that starts when you log in; `syncyard uninstall` removes it. To try it without a service, run `syncyard`.
+
+To update: `uv tool upgrade syncyard && syncyard install`.
+
+## The setup file
+
+Everything Syncyard knows is in `~/.config/syncyard/syncyard.json`: runtimes, models with their saved versions, and harnesses. The page edits this file, and so can you, a script or an agent.
+
+- A change is picked up within about two seconds and checked first. If it has a mistake, Syncyard keeps using the last good one and tells you what is wrong.
+- Editing the file never starts or stops a model, and never changes a harness. The page shows what is out of date, and you decide when to apply it.
+- The last 20 copies are kept in `~/.local/state/syncyard/`.
+
+To let an agent manage your models, point it at the file and at [its schema](src/syncyard/syncyard.schema.json).
+
+## Runtimes
+
+Descriptions for [llama.cpp](https://github.com/ggml-org/llama.cpp) and Basalt are included. Those are the only two that have been tested.
+
+Any other runtime can be described without changing code, if it starts with one command, loads one model, stays in the foreground and offers an OpenAI-style API. Press **Add runtime**, or add it to the file under `runtimes`:
+
+```json
+"my-server": {
+  "command": ["my-server", "--model", "{file}", "--name", "{name}", "--port", "{port}"],
+  "environment": {},
+  "port": 9933,
+  "opens": ["*.gguf"],
+  "ready": "/health",
+  "page": "/",
+  "settings": {
+    "context": {
+      "label": "Context", "group": "loading", "type": "number",
+      "min": 512, "max": 1048576, "whole": true, "default": 32768,
+      "arguments": ["--context", "{value}"]
+    },
+    "images": {
+      "label": "Images", "group": "loading", "type": "choice", "default": "off",
+      "choices": { "off": [], "on": ["--projector", "{mmproj}"] }
+    },
+    "temperature": {
+      "label": "Temperature", "group": "answers", "type": "number", "min": 0, "max": 2,
+      "arguments": ["--temperature", "{value}"]
+    }
+  }
+}
+```
+
+- `command` can use `{file}`, `{folder}` (the file's folder), `{name}` and `{port}`.
+- `ready` must answer 200 only once the model is loaded.
+- Each setting becomes a field on the Models page. Left empty, it adds nothing to the command.
+- `context` and `images` have a fixed meaning, because harnesses need to know them.
+
+Ollama and LM Studio don't fit: they keep their own model library and load models on request.
+
+## Harnesses
+
+Version 1 works with [Pi](https://pi.dev). Syncyard adds, updates and removes local models in Pi's `models.json`, and leaves everything else in it alone. The file is backed up before each change.
+
+Each harness is one small piece of code, like [pi.py](src/syncyard/pi.py).
+
+## Limits
+
+- Linux with systemd only.
+- One model runs at a time.
+- It can be reached from this PC only, and so can the servers it starts with the included descriptions.
+- GPU memory is shown for NVIDIA cards only.
+
+## Develop
+
+```sh
+uv run pytest
+```
+
+The page tests need Chrome, and are skipped without it. They use temporary folders and a fake runtime, never your own setup.
+
+Build on it, fork it, or make it your own: you're more than welcome.
+
+[MIT](LICENSE)
