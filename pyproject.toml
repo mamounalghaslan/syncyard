@@ -1,0 +1,29 @@
+[project]
+name = "syncyard"
+version = "0.1.0"
+description = "Keeps your local models, the runtimes that run them and the harnesses that use them in agreement"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.12"
+dependencies = []
+
+[project.urls]
+Repository = "https://github.com/mamounalghaslan/syncyard"
+
+[project.scripts]
+syncyard = "syncyard.cli:main"
+
+[dependency-groups]
+dev = ["pytest", "playwright"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/syncyard"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["tests"]
