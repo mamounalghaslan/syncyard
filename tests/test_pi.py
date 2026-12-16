@@ -35,7 +35,7 @@ def changed(before, after, path="") -> list[str]:
 
 def test_only_local_providers(pi):
     assert [(e.name, e.port, e.context, e.images, e.max_tokens) for e in pi.entries()] == [
-        ("one", 9931, 32768, False, 8192), ("two", 9931, 65536, True, None), ("three", 8080, 16384, False, 4096)]
+        ("one", 9931, 32768, False, 8192), ("two", 9931, 65536, True, 0), ("three", 8080, 16384, False, 4096)]
 
 
 def test_update_changes_two_fields_only(pi):
@@ -83,7 +83,7 @@ def test_taken_provider_name(pi):
 
 def test_remove(pi):
     before = load(pi)
-    pi.remove("one")
+    pi.remove("one", "local")
     after = load(pi)
     assert [m["id"] for m in after["providers"]["local"]["models"]] == ["two"]
     before["providers"]["local"]["models"].pop(0)
@@ -92,7 +92,7 @@ def test_remove(pi):
 
 def test_a_cloud_model_is_never_removed(pi):
     before = pi.file.read_text()
-    pi.remove("cloud-model")
+    pi.remove("cloud-model", "cloud")
     assert pi.file.read_text() == before
 
 
@@ -115,7 +115,7 @@ def test_backup_before_write(pi):
 @pytest.mark.parametrize("text", ["{ nope", "[]", '{"providers": []}', '{"providers": {"x": {"baseUrl": "http://127.0.0.1:1/v1", "models": 3}}}'])
 def test_broken_file_is_left_alone(pi, text):
     pi.file.write_text(text)
-    for act in (lambda: pi.put(W()), lambda: pi.remove("one"), pi.entries):
+    for act in (lambda: pi.put(W()), lambda: pi.remove("one", "local"), pi.entries):
         with pytest.raises(HarnessError):
             act()
     assert pi.file.read_text() == text
@@ -142,3 +142,13 @@ def test_first_model_list(tmp_path):
     pi = Pi(tmp_path / "models.json", tmp_path / "b")
     pi.put(W())
     assert [e.name for e in pi.entries()] == ["one"]
+
+
+def test_entry_in_the_second_provider_on_a_port_stays_there(tmp_path):
+    file = tmp_path / "models.json"
+    file.write_text(json.dumps({"providers": {
+        "plain": {"baseUrl": "http://127.0.0.1:9931/v1", "models": []},
+        "special": {"baseUrl": "http://localhost:9931/v1", "compat": {"k": 1}, "models": [{"id": "one", "contextWindow": 1}]}}}))
+    Pi(file, tmp_path / "b").put(W())
+    providers = json.loads(file.read_text())["providers"]
+    assert providers["plain"]["models"] == [] and providers["special"]["models"][0]["contextWindow"] == 32768

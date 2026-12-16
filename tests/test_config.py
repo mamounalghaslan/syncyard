@@ -175,3 +175,13 @@ def test_schema_covers_every_field():
             if isinstance(node.get(key), dict):
                 yield from undescribed(node[key], path + "*.")
     assert list(undescribed(schema)) == []
+
+
+def test_group_is_checked(config):
+    config["runtimes"]["fake"]["settings"]["context"]["group"] = "sampling"
+    assert check(config) == ["runtimes.fake.settings.context.group: Must be loading or answers"]
+
+
+def test_context_has_to_be_a_number(config):
+    config["runtimes"]["fake"]["settings"]["context"] = {"type": "text", "arguments": []}
+    assert check(config)[0] == "runtimes.fake.settings.context.type: Must be number, because harnesses need the context"

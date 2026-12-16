@@ -47,13 +47,22 @@ function blocked() {
   return model().versions.some(v => v.name.toLowerCase() === wanted.toLowerCase()) ? `There is already a version called "${wanted}"` : ""
 }
 
-const save = () => act(async () => {
-  const saved = await api("versions", { ...typed(), name: $("name").value })
-  version = saved.name
-  $("name").value = ""
+// While something is being saved or started, pressing again does nothing
+let busy = false
+
+async function once(action) {
+  if (busy) return false
+  busy = true
+  mark()
+  try { return await action() } finally { busy = false; mark() }
+}
+
+const saveNow = () => act(async () => {
+  version = (await api("versions", { ...typed(), name: $("name").value })).name
   await refresh()
   undo()
 })
+const save = () => once(saveNow)
 
 function undo() {
   base = values(open())
@@ -177,7 +186,7 @@ function drawFields() {
   const now = JSON.stringify([name, runtime, settings(), model().companions, Object.keys(form)])
   if (now !== drawn) {
     drawn = now
-    const all = Map.groupBy(Object.keys(form), k => settings()[k]?.group ?? "loading")
+    const all = Map.groupBy(Object.keys(form), k => settings()[k]?.group === "answers" ? "answers" : "loading")
     $("fields").replaceChildren(...["loading", "answers"].filter(g => all.has(g)).map(g => {
       const group = el("div", undefined, "group"), fields = el("div", undefined, "fields")
       fields.append(...all.get(g).map(field))
@@ -247,10 +256,10 @@ function mark() {
   const unsaved = changed.length > 0 || none, current = !unsaved && isOn(model()) && state.version === open().name && !state.older
   $("name").hidden = !unsaved
   $("undo").disabled = !changed.length
-  $("save").disabled = !unsaved || !!why
+  $("save").disabled = busy || !unsaved || !!why
   $("cmd").textContent = written(command)
   $("start").textContent = current ? state.state === "loading" ? "Loading" : "Running" : unsaved ? "Save and start" : "Start"
-  $("start").disabled = current || model().missing || !!why || state.state === "loading"
+  $("start").disabled = busy || current || model().missing || !!why || state.state === "loading"
   $("hint").textContent = model().missing ? "The file is missing, so this model can't start." : why
     || (!current && state.state === "running" ? `Starting stops ${state.title} on ${state.runtime}.` : "")
 }
@@ -259,10 +268,10 @@ $("search").oninput = drawList
 $("name").oninput = mark
 $("undo").onclick = undo
 $("save").onclick = save
-$("start").onclick = async () => {
-  if ((changes().length || !versions().length) && !await save()) return
-  act(() => api("start", { model: name, version: open().name }))
-}
+$("start").onclick = () => once(async () => {
+  if ((changes().length || !versions().length) && !await saveNow()) return false
+  return act(() => api("start", { model: name, version }))
+})
 $("rename").onclick = async () => {
   const old = open().name
   await askText("Rename this version", "Rename", old, async wanted => {

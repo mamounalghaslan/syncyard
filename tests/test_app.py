@@ -2,11 +2,13 @@ import json
 import os
 import subprocess
 import sys
+import threading
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
 from conftest import FAKE_SERVER, put, wait
+from test_scan import gguf, old
 
 from syncyard.app import App, Refused
 from syncyard.config import Broken, Store
@@ -212,7 +214,7 @@ def test_unknown_pi_entry(app):
     app.harness_put("b")
     edit(app, lambda d: (d["models"].pop("b"), d["harnesses"]["pi"]["models"].remove("b")))
     assert entry(app, "b")["state"] == "no model file"
-    app.harness_remove("b")
+    app.harness_remove("b", entry(app, "b")["provider"])
     assert list(pi(app)) == ["a"]
 
 
@@ -238,7 +240,7 @@ def test_entry_that_was_there_before(app):
 
 def test_harness_remove(app):
     app.harness_put("a")
-    app.harness_remove("a")
+    app.harness_remove("a", entry(app, "a")["provider"])
     assert pi(app) == {} and app.store.data["harnesses"]["pi"]["models"] == []
 
 
@@ -347,5 +349,165 @@ def test_revision_follows_pi(app):
 
 def test_context_left_to_the_model(app):
     app.save_version("a", "Auto", "fake", {"context": ""}, "")
+    app.harness_put("a")
+    assert pi(app)["a"].context == 2048
+
+
+def again(app) -> App:
+    """Syncyard after a restart, while the model keeps running."""
+    return App(Store(app.store.path, app.store.state), app.runner)
+
+
+def test_restart_never_tells_pi_about_an_edit(app):
+    app.harness_put("a")
+    app.start("a", "First")
+    settle(app)
+    edit(app, lambda d: d["models"]["a"]["versions"][0]["settings"].update(context=8192))
+    later = again(app)
+    later.tick()
+    assert pi(later)["a"].context == 2048 and later.state()["state"] == "running" and later.state()["older"]
+
+
+def test_edit_while_loading_stays_out_of_pi(app):
+    app.save_version("a", "Slow", "fake", {"context": 4096, "delay": 1}, "")
+    app.harness_put("a")
+    app.start("a", "Slow")
+    edit(app, lambda d: d["models"]["a"]["versions"][1]["settings"].update(context=65536))
+    assert settle(app)["older"] and pi(app)["a"].context == 4096
+
+
+def test_own_context_survives_a_restart(app):
+    file = Path(app.store.data["modelDirectory"], "big.gguf")
+    gguf(file, **{"general.type": "model", "tokenizer.chat_template": "x", "general.architecture": "q", "q.context_length": 262144})
+    old(file)
+    edit(app, lambda d: d["runtimes"]["fake"]["opens"].append("*.gguf"))
+    app.rescan()
+    app.save_version("big", "Auto", "fake", {}, "")
+    app.harness_put("big")
+    app.start("big", "Auto")
+    settle(app)
+    later = again(app)
+    later.tick()
+    assert pi(later)["big"].context == 262144
+
+
+def test_start_looks_for_files_first(app):
+    file = Path(app.store.data["modelDirectory"], "c.fake")
+    file.touch()
+    old(file)
+    app.start("a", "First")
+    assert "c" in app.store.data["models"]
+
+
+def test_directory_without_access(app):
+    directory = Path(app.store.data["modelDirectory"])
+    directory.chmod(0)
+    try:
+        app.rescan()
+        shown = app.overview()
+        with pytest.raises(Refused, match="file is missing"):
+            app.start("a", "First")
+    finally:
+        directory.chmod(0o755)
+    assert "can't be read" in shown["directoryError"] and all(m["missing"] for m in shown["models"])
+
+
+def test_image_file_that_arrives_later(app):
+    folder = Path(app.store.data["modelDirectory"], "m")
+    edit(app, lambda d: d["runtimes"]["fake"]["opens"].append("*.gguf"))
+    gguf(folder / "big.gguf", **{"general.type": "model", "tokenizer.chat_template": "x"})
+    old(folder / "big.gguf")
+    app.rescan()
+    assert model(app, "big")["companions"] == {}
+    gguf(folder / "mmproj.gguf", **{"general.type": "mmproj"})
+    old(folder / "mmproj.gguf")
+    app.rescan()
+    assert model(app, "big")["companions"] == {"mmproj": "m/mmproj.gguf"}
+    edit(app, lambda d: d["models"]["big"]["companions"].update(mmproj="other.gguf"))
+    app.rescan()
+    assert model(app, "big")["companions"] == {"mmproj": "other.gguf"}
+
+
+def test_default_that_does_not_fit_a_new_model(app):
+    edit(app, lambda d: d["runtimes"]["fake"]["settings"]["images"].update(default="on"))
+    file = Path(app.store.data["modelDirectory"], "c.fake")
+    file.touch()
+    old(file)
+    app.rescan()
+    assert app.store.data["models"]["c"]["versions"][0]["settings"] == {"context": 2048}
+
+
+def test_start_waits_for_a_look_at_the_state(app):
+    look, inside, go = app.runner.status, threading.Event(), threading.Event()
+
+    def slow():
+        inside.set()
+        go.wait(5)
+        return look()
+    app.runner.status = slow
+    tick = threading.Thread(target=app.tick)
+    tick.start()
+    inside.wait()
+    app.runner.status = look
+    threading.Timer(0.3, go.set).start()
+    app.start("a", "First")
+    tick.join()
+    assert settle(app)["state"] == "running"
+
+
+def test_the_same_model_twice_in_pi(app):
+    port = app.store.data["runtimes"]["fake"]["port"]
+    app.pi.file.write_text(json.dumps({"providers": {
+        "right": {"baseUrl": f"http://127.0.0.1:{port}/v1", "models": [{"id": "a", "contextWindow": 1}]},
+        "old": {"baseUrl": "http://127.0.0.1:8080/v1", "models": [{"id": "a", "contextWindow": 1}]}}}))
+    app.harness_put("a")
+    assert model(app, "a")["harness"]["differences"] == []
+    rows = {e["provider"]: e["state"] for e in app.overview()["harnesses"]["pi"]["entries"]}
+    assert rows == {"right": "matches", "old": "another copy"}
+    app.harness_remove("a", "old")
+    assert [(e.provider, e.name) for e in app.pi.entries()] == [("right", "a")] and app.store.data["harnesses"]["pi"]["models"] == ["a"]
+
+
+def test_update_all_makes_one_backup(app):
+    app.harness_put("a")
+    app.harness_put("b")
+    def bigger(data):
+        for m in data["models"].values():
+            m["versions"][0]["settings"]["context"] = 4096
+    edit(app, bigger)
+    folder = app.store.state / "backups"
+    before = len([f for f in folder.iterdir() if "models" in f.name])
+    app.harness_update_all()
+    assert {e.context for e in app.pi.entries()} == {4096}
+    assert len([f for f in folder.iterdir() if "models" in f.name]) == before + 1
+
+
+@pytest.mark.parametrize("change", [
+    lambda d: d["harnesses"]["pi"].update(file=""),
+    lambda d: d["harnesses"]["pi"].update(file="/"),
+    lambda d: d["harnesses"].pop("pi"),
+    lambda d: d["runtimes"]["fake"]["settings"]["context"].update(group="sampling"),
+    lambda d: d["runtimes"]["fake"]["settings"]["context"].update(default=""),
+    lambda d: d["runtimes"]["fake"]["settings"].update(context={"type": "text", "default": "32k", "arguments": []}),
+    lambda d: d["runtimes"]["fake"]["settings"].pop("context"),
+    lambda d: d["models"]["a"].update(title=None),
+])
+def test_an_odd_setup_is_explained_or_works(app, change):
+    """Whatever the check lets through must not break the page."""
+    def both(data):
+        for m in data["models"].values():
+            m["versions"][0]["settings"] = {}
+        change(data)
+    edit(app, both)
+    app.state()
+    app.overview()
+    if not app.store.error:
+        assert all(v["told"]["context"] > 0 for m in app.overview()["models"] for v in m["versions"])
+
+
+@pytest.mark.parametrize("entry", [{"id": "a", "input": None, "contextWindow": None}, {"id": "a", "input": 3, "contextWindow": "32k", "maxTokens": "x"}])
+def test_an_odd_pi_entry_is_shown(app, entry):
+    app.pi.file.write_text(json.dumps({"providers": {"x": {"baseUrl": 5, "models": []}, "l": {"baseUrl": "http://127.0.0.1:1/v1", "models": [entry]}}}))
+    assert app.overview()["harnesses"]["pi"]["entries"][0]["context"] == 0
     app.harness_put("a")
     assert pi(app)["a"].context == 2048

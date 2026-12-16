@@ -12,7 +12,7 @@ from pathlib import Path
 from . import scan as scanner
 from .command import CommandError, build, errors, home
 from .config import Broken, Store
-from .pi import Entry, HarnessError, Pi, Wanted
+from .pi import Entry, HarnessError, Pi, Wanted, chosen
 from .runner import Runner, RunnerError, Unit, find_program, gpu_memory, listening, ready, served_name
 
 GPU_EVERY = 2  # seconds between looks at the GPU
@@ -25,7 +25,8 @@ class Refused(RuntimeError):
 class App:
     def __init__(self, store: Store, runner: Runner):
         self.store, self.runner = store, runner
-        self._turn = threading.Lock()  # held while a model is being started or stopped
+        self._starting = threading.Lock()  # held while a start is being handled, so a second one is refused
+        self._turn = threading.Lock()  # held while looking at the running model or changing it
         self._run: Unit | None = None  # the run being followed
         self._ready = ""  # the ID of the run that has finished loading
         self._exited: Unit | None = None  # a run that ended before it was ready
@@ -79,29 +80,34 @@ class App:
     # ---- Starting and stopping
 
     def start(self, model: str, version: str) -> None:
-        if not self._turn.acquire(blocking=False):
+        if not self._starting.acquire(blocking=False):
             raise Refused("A model is already starting. Stop it first, or wait until it's ready.")
         try:
             self.store.refresh()
-            data, unit = self.store.data, self.runner.status()
-            if unit.state == "on" and not self._is_ready(unit):
-                raise Refused("A model is already starting. Stop it first, or wait until it's ready.")
-            saved = self._version(model, version, data)
-            command = build(data, model, saved["runtime"], saved["settings"], saved.get("extraArguments", []))
-            if not self._path(data, model).exists():
-                raise Refused(f"{model}'s file is missing: {data['models'][model]['file']}")
-            if not find_program(command.argv[0]):
-                raise Refused(f"{command.argv[0]} wasn't found. Check the program on the Runtimes page.")
-            if outside := self._outside(unit):
-                raise Refused(f"{outside['model'] or 'Something'} is already running on port {outside['port']}, and Syncyard "
-                              "didn't start it. Stop it where you started it, then try again.")
-            self._notice = self._exited = self._run = None
-            if unit.state != "off":
-                self.runner.stop()
-            invocation = self.runner.start(command, model, version, saved["runtime"])
-            self._run = Unit("on", model, version, saved["runtime"], command.port, command.digest, time.time(), invocation)
+            self.rescan()
+            with self._turn:
+                self._start(model, version)
         finally:
-            self._turn.release()
+            self._starting.release()
+
+    def _start(self, model: str, version: str) -> None:
+        data, unit = self.store.data, self.runner.status()
+        if unit.state == "on" and not self._is_ready(unit):
+            raise Refused("A model is already starting. Stop it first, or wait until it's ready.")
+        saved = self._version(model, version, data)
+        command = build(data, model, saved["runtime"], saved["settings"], saved.get("extraArguments", []))
+        if not os.path.exists(self._path(data, model)):
+            raise Refused(f"{model}'s file is missing: {data['models'][model]['file']}")
+        if not find_program(command.argv[0]):
+            raise Refused(f"{command.argv[0]} wasn't found. Check the program on the Runtimes page.")
+        if outside := self._outside(unit):
+            raise Refused(f"{outside['model'] or 'Something'} is already running on port {outside['port']}, and Syncyard "
+                          "didn't start it. Stop it where you started it, then try again.")
+        self._notice = self._exited = self._run = None
+        if unit.state != "off":
+            self.runner.stop()
+        invocation = self.runner.start(command, model, version, saved["runtime"])
+        self._run = Unit("on", model, version, saved["runtime"], command.port, command.digest, time.time(), invocation)
 
     def stop(self) -> None:
         with self._turn:
@@ -141,7 +147,9 @@ class App:
                 if not entry or not version:
                     return
                 entry["current"] = version["name"]
-                if unit.model in data["harnesses"].get("pi", {}).get("models", []):
+                # Edited since it started: the server doesn't have these settings, so Pi isn't told
+                same = self._digest(data, unit.model, version) == unit.digest
+                if same and unit.model in data["harnesses"].get("pi", {}).get("models", []):
                     try:
                         self.pi.put(self._wanted(data, unit.model))
                     except HarnessError as e:
@@ -221,24 +229,24 @@ class App:
         except HarnessError as e:
             entries, error = [], str(e)
         linked = data["harnesses"].get("pi", {}).get("models", [])
-        by_name = {e.name: e for e in entries}
+        by_name = {name: e for name in data["models"] if (e := self._chosen(data, entries, name))}
         models = []
         for name, entry in data["models"].items():
             if entry.get("hidden"):
                 continue
             path, seen = self._path(data, name), found.get(entry["file"])
-            exists = path.exists()
+            size = self._size(path)
             models.append({
-                "name": name, "title": entry.get("title") or name, "file": entry["file"], "missing": not exists,
-                "size": seen.size if seen else path.stat().st_size if exists else 0,
+                "name": name, "title": entry.get("title") or name, "file": entry["file"], "missing": size is None,
+                "size": seen.size if seen else size or 0,
                 "new": "current" not in entry, "thinking": entry.get("thinking", False), "companions": entry.get("companions", {}),
                 "runtimes": scanner.openers(Path(entry["file"]), data["runtimes"]), "current": entry.get("current"),
                 "versions": [{"extraArguments": []} | v | {"told": self._told(data, name, v)} for v in entry["versions"]],
                 "harness": {"in": name in by_name, "linked": name in linked,
                             "differences": self._differences(data, name, by_name[name]) if name in by_name else []}})
         pi = {"file": str(self.pi.file), "error": error, "default": self.pi.default_model(),
-              "entries": [self._row(data, e, linked) for e in entries]
-              + [{"name": name, "model": name, "runtime": self._told_version(data, name)["runtime"], "context": 0, "state": "not in Pi yet",
+              "entries": [self._row(data, e, linked, by_name.get(e.name)) for e in entries]
+              + [{"name": name, "provider": "", "model": name, "runtime": self._told_version(data, name)["runtime"], "context": 0, "state": "not in Pi yet",
                   "differences": [], "note": ""} for name in linked if name not in by_name and not error]}
         runtimes = {name: r | {"program": r["command"][0], "programFound": bool(find_program(home(r["command"][0]))),
                                "versionText": self._version_text(r)} for name, r in data["runtimes"].items()}
@@ -315,8 +323,7 @@ class App:
         described = data["runtimes"][version["runtime"]]
         context = version["settings"].get("context")
         if not context:  # left to the runtime, which then uses the model's own
-            own = next((m.context for m in self._scan.models if m.file == data["models"][model]["file"]), None)
-            context = own or described["settings"].get("context", {}).get("default", 32768)
+            context = scanner.own_context(self._path(data, model)) or described["settings"].get("context", {}).get("default") or 32768
         return {"port": described["port"], "context": int(context), "images": version["settings"].get("images", "off") not in ("off", "")}
 
     def _wanted(self, data: dict, model: str) -> Wanted:
@@ -324,16 +331,21 @@ class App:
         return Wanted(name=model, title=entry.get("title") or model, runtime=version["runtime"], thinking=entry.get("thinking", False),
                       options=data["runtimes"][version["runtime"]].get("pi", {}), **self._told(data, model, version))
 
+    def _chosen(self, data: dict, entries: list[Entry], model: str) -> Entry | None:
+        return chosen(entries, model, data["runtimes"][self._told_version(data, model)["runtime"]]["port"])
+
     def _differences(self, data: dict, model: str, entry: Entry) -> list[dict]:
         told = self._told(data, model, self._told_version(data, model))
         return [{"field": label, "from": getattr(entry, key), "to": told[key]}
                 for key, label in (("port", "Port"), ("context", "Context"), ("images", "Images")) if getattr(entry, key) != told[key]]
 
-    def _row(self, data: dict, entry: Entry, linked: list[str]) -> dict:
+    def _row(self, data: dict, entry: Entry, linked: list[str], counts: Entry | None) -> dict:
         runtime = next((name for name, r in data["runtimes"].items() if r["port"] == entry.port), f"port {entry.port}")
-        row = {"name": entry.name, "model": None, "runtime": runtime, "context": entry.context, "state": "no model file", "differences": [], "note": ""}
+        row = {"name": entry.name, "provider": entry.provider, "model": None, "runtime": runtime, "context": entry.context, "state": "no model file", "differences": [], "note": ""}
         if entry.name not in data["models"]:
             return row
+        if entry != counts:
+            return row | {"state": "another copy", "note": f"In Pi's provider {entry.provider}; Syncyard looks after the one in {counts.provider}"}
         differences = self._differences(data, entry.name, entry)
         if entry.max_tokens and entry.max_tokens > self._told(data, entry.name, self._told_version(data, entry.name))["context"]:
             row["note"] = f"Pi's output limit for it, {entry.max_tokens:,}, is larger than the context"
@@ -350,14 +362,16 @@ class App:
 
     def harness_update_all(self) -> None:
         with self._edit() as data:
-            for model in data["harnesses"].get("pi", {}).get("models", []):
-                self.pi.put(self._wanted(data, model))
+            self.pi.put(*(self._wanted(data, model) for model in data["harnesses"].get("pi", {}).get("models", [])))
 
-    def harness_remove(self, name: str) -> None:
+    def harness_remove(self, name: str, provider: str) -> None:
+        """Remove one entry; without a provider, only stop looking after the model."""
         with self._edit() as data:
-            self.pi.remove(name)
+            counts = self._chosen(data, self.pi.entries(), name) if name in data["models"] else None
+            if provider:
+                self.pi.remove(name, provider)
             models = data["harnesses"].get("pi", {}).get("models", [])
-            if name in models:
+            if name in models and (not counts or counts.provider == provider):
                 models.remove(name)
 
     # ---- Setup
@@ -399,8 +413,17 @@ class App:
             try:
                 with self._edit() as latest:
                     scanner.adopt(latest, found)
-            except (Refused, Broken):
+            except Broken:
                 pass  # the file was changed meanwhile; the next scan tries again
+            except Refused as e:
+                self._notice = f"New models couldn't be added. {e}"
+
+    @staticmethod
+    def _size(path: Path) -> int | None:
+        try:
+            return path.stat().st_size
+        except OSError:
+            return None
 
     @staticmethod
     def _path(data: dict, model: str) -> Path:

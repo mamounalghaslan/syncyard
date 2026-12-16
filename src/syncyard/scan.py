@@ -6,6 +6,7 @@ from fnmatch import fnmatch
 from pathlib import Path
 
 from . import gguf
+from .command import errors
 
 WEIGHTS = (".gguf", ".safetensors", ".onnx", ".pt", ".pth", ".ckpt", ".bin")
 UNFINISHED = (".incomplete", ".part", ".crdownload")
@@ -119,8 +120,24 @@ def starting_settings(runtime: dict, context: int | None) -> dict:
     return settings
 
 
+def own_context(path: Path) -> int | None:
+    """The largest context the model was made for, if its file says so."""
+    try:
+        about = _header(path, path.stat()) if path.suffix == ".gguf" else {}
+    except OSError:
+        return None
+    context = about.get(f"{about.get('general.architecture')}.context_length")
+    return context if isinstance(context, int) else None
+
+
 def adopt(data: dict, found: Scan) -> bool:
-    """Give every new file an entry. Entries are never removed."""
+    """Give every new file an entry, and known ones an image file that arrived later. Entries are never removed."""
+    changed = False
+    for entry in data["models"].values():
+        image = next((m.companions["mmproj"] for m in found.models if m.file == entry["file"] and m.companions), None)
+        if image and "mmproj" not in entry.get("companions", {}):
+            entry.setdefault("companions", {})["mmproj"] = image
+            changed = True
     known = {model["file"] for model in data["models"].values()}
     new = [model for model in found.models if model.file not in known]
     for model in new:
@@ -133,4 +150,7 @@ def adopt(data: dict, found: Scan) -> bool:
             "title": model.title, "file": model.file, "companions": model.companions, "thinking": model.thinking,
             "versions": [{"name": "Starting settings", "runtime": runtime, "extraArguments": [],
                           "settings": starting_settings(data["runtimes"][runtime], model.context)}]}
-    return bool(new)
+        settings = data["models"][name]["versions"][0]["settings"]
+        for key in errors(data, name, runtime, settings, []):
+            del settings[key]  # a default this model can't use, such as images without an image file
+    return changed or bool(new)

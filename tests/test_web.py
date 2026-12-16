@@ -89,7 +89,7 @@ def test_every_action_is_reachable(web):
     assert post(web, "/api/runtimes/add", {"name": "n", "command": "x {file}", "port": port + 1, "opens": "*.n", "ready": "/h"}).status == 200
     assert post(web, "/api/model-directory", {"path": web.app.store.data["modelDirectory"]}).status == 200
     assert post(web, "/api/config/restore", {}).status == 200
-    for path, body in (("put", {"model": "a"}), ("remove", {"name": "a"}), ("update-all", {})):
+    for path, body in (("put", {"model": "a"}), ("remove", {"name": "a", "provider": "fake"}), ("update-all", {})):
         r = post(web, "/api/harness/" + path, body)
         assert r.status in (200, 400) and "unexpected" not in r.text
 

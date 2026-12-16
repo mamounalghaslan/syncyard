@@ -27,7 +27,7 @@ ACTIONS = {
     "/api/versions": ("save_version", {"model": TEXT, "name": TEXT, "runtime": TEXT, "settings": dict, "extra": TEXT}),
     "/api/versions/rename": ("rename_version", {"model": TEXT, "old": TEXT, "new": TEXT}),
     "/api/harness/put": ("harness_put", {"model": TEXT}),
-    "/api/harness/remove": ("harness_remove", {"name": TEXT}),
+    "/api/harness/remove": ("harness_remove", {"name": TEXT, "provider": TEXT}),
     "/api/harness/update-all": ("harness_update_all", {}),
     "/api/runtimes": ("save_runtime", {"name": TEXT, "program": TEXT, "port": int}),
     "/api/runtimes/add": ("add_runtime", {"name": TEXT, "command": TEXT, "port": int, "opens": TEXT, "ready": TEXT}),

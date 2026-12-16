@@ -6,10 +6,11 @@ const pi = () => data.harnesses.pi
 const behind = e => ["out of date", "not in Pi yet"].includes(e.state)
 const put = model => act(() => api("harness/put", { model }))
 
-async function remove(name) {
-  const text = "Pi's own settings for this model, such as its temperatures, go with it. The model file and its versions stay, and Pi's file is backed up first."
-    + (name === pi().default ? "\n\nThis is Pi's default model, so pick another default in Pi afterwards." : "")
-  if (await ask(`Remove ${name} from Pi?`, text, [["ok", "Remove", "danger"], ["stay", "Cancel"]]) === "ok") act(() => api("harness/remove", { name }))
+async function remove({ name, provider, state }) {
+  const copy = state === "another copy"
+  const text = (copy ? `Only this copy, in Pi's provider ${provider}, is removed.` : "Pi's own settings for this model, such as its temperatures, go with it. The model file and its versions stay.")
+    + " Pi's file is backed up first." + (!copy && name === pi().default ? "\n\nThis is Pi's default model, so pick another default in Pi afterwards." : "")
+  if (await ask(`Remove ${name} from Pi?`, text, [["ok", "Remove", "danger"], ["stay", "Cancel"]]) === "ok") act(() => api("harness/remove", { name, provider }))
 }
 
 function row(e) {
@@ -17,11 +18,12 @@ function row(e) {
   const note = [...e.differences.map(difference), e.note].filter(Boolean).join(", ")
   if (note) state.append(el("small", note))
   if (e.name === pi().default) state.append(el("small", "Pi's default"))
-  const first = { matches: ["Open", () => { setPage("models"); openModel(e.model) }], "out of date": ["Update", () => put(e.model)],
+  const shown = data.models.some(m => m.name === e.model) // not if it's hidden
+  const first = { matches: shown && ["Open", () => { setPage("models"); openModel(e.model) }], "out of date": ["Update", () => put(e.model)],
     "not synced": ["Sync", () => put(e.model)], "not in Pi yet": ["Add", () => put(e.model)] }[e.state]
-  for (const [label, go, cls] of [first, ["Remove", () => remove(e.name), "danger"]].filter(Boolean)) {
+  for (const [label, go, cls] of [first, ["Remove", () => remove(e), "danger"]].filter(Boolean)) {
     const b = el("button", label, cls)
-    b.dataset.key = `${label} ${e.name}`
+    b.dataset.key = `${label} ${e.name} ${e.provider}`
     b.onclick = go
     buttons.append(b, " ")
   }

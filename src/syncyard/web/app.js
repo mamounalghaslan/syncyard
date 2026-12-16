@@ -162,34 +162,50 @@ function drawNow() {
 }
 
 $("stop").onclick = () => act(() => api("stop", {}))
-$("restart").onclick = () => act(() => api("start", { model: state.model, version: state.version }))
+$("restart").onclick = async () => {
+  $("restart").disabled = true
+  await act(() => api("start", { model: state.model, version: state.version }))
+  $("restart").disabled = false
+}
 $("chat").onclick = () => window.open(`http://127.0.0.1:${state.port}${state.page}`, "_blank", "noopener")
 
 // ---- Keeping up
 
 let shown = "" // what the page was last drawn from
-let turn = 0
+let turn = 0, newest
 
-export async function refresh() {
-  const mine = ++turn
+// Done once the page shows things as they are now, or newer. If another look overtakes this one, that one counts.
+export function refresh() {
+  return newest = look(++turn)
+}
+
+async function look(mine) {
   try {
     const latest = await api("state")
     const overview = !data || latest.revision !== state?.revision ? await api("overview") : data
-    if (mine !== turn) return // a later look is on its way
+    if (mine !== turn) return newest
     state = latest; data = overview
   } catch (e) {
-    if (mine === turn) drawNotice(e.message)
-    return
+    if (mine !== turn) return newest
+    return drawNotice(e.message)
   }
   drawNotice()
   drawNow()
   const now = [state.revision, state.state, state.model, state.version, state.older].join("\n")
-  if (now !== shown) { shown = now; draw() }
+  if (!shown) begin()
+  else if (now !== shown) draw()
+  shown = now
 }
 
-async function look() {
-  if (!document.hidden) await refresh()
-  setTimeout(look, 1000)
+function begin() {
+  setPage(page)
+  if (!data.modelDirectory && !state.configError) chooseDirectory()
+}
+
+async function follow() {
+  // One look that goes wrong must not be the last one
+  try { if (!document.hidden) await refresh() } catch (e) { console.error(e) }
+  setTimeout(follow, 1000)
 }
 
 const rescan = () => document.hidden || api("rescan", {}).catch(() => {}) // if Syncyard is gone, refresh says so
@@ -211,9 +227,6 @@ register("about", { draw: drawAbout })
 
 // The other pages have registered by now
 document.addEventListener("DOMContentLoaded", async () => {
-  await refresh()
-  if (data) setPage(page)
-  look()
+  await follow()
   rescan()
-  if (data && !data.modelDirectory && !state.configError) chooseDirectory()
 })

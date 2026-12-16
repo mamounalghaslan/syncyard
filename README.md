@@ -26,7 +26,7 @@ It assumes all your models are in a single directory; subfolders are fine. It ne
 
 ## Install
 
-You need Linux with systemd, [uv](https://docs.astral.sh/uv/), and at least one runtime.
+You need Linux with systemd 254 or newer, [uv](https://docs.astral.sh/uv/), and at least one runtime.
 
 ```sh
 uv tool install git+https://github.com/mamounalghaslan/syncyard
@@ -96,7 +96,7 @@ Each harness is one small piece of code, like [pi.py](src/syncyard/pi.py).
 
 ## Limits
 
-- Linux with systemd only.
+- Linux with systemd 254 (2023) or newer only.
 - One model runs at a time.
 - It can be reached from this PC only, and so can the servers it starts with the included descriptions.
 - GPU memory is shown for NVIDIA cards only.

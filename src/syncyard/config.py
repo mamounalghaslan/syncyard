@@ -39,6 +39,8 @@ def _setting_problems(at: str, setting: object) -> Iterator[str]:
             return
     if not isinstance(setting.get("label", ""), str):
         yield f"{at}.label: Must be text"
+    if setting.get("group", "loading") not in ("loading", "answers"):
+        yield f"{at}.group: Must be loading or answers"
     for bound in ("min", "max"):
         if bound in setting and (isinstance(setting[bound], bool) or not isinstance(setting[bound], int | float)):
             yield f"{at}.{bound}: Must be a number"
@@ -87,7 +89,10 @@ def _runtime_problems(at: str, runtime: object, ports: dict[int, str]) -> Iterat
         yield f"{at}.settings: Must be an object"
     else:
         for key, setting in runtime["settings"].items():
-            yield from _setting_problems(f"{at}.settings.{key}", setting)
+            problems = list(_setting_problems(f"{at}.settings.{key}", setting))
+            if key == "context" and not problems and setting["type"] != "number":
+                problems = [f"{at}.settings.context.type: Must be number, because harnesses need the context"]
+            yield from problems
 
 
 def _version_problems(at: str, data: dict, model: str, version: object, names: set[str]) -> Iterator[str]:
@@ -162,9 +167,9 @@ def check(data: object) -> list[str]:
         return found  # versions can only be checked against sound runtimes
     for name, model in data["models"].items():
         found += _model_problems(f"models.{name}", data, name, model)
-    pi = data["harnesses"].get("pi", {"file": "", "models": []})
-    if not isinstance(pi, dict) or not isinstance(pi.get("file"), str) or not _texts(pi.get("models")):
-        found.append("harnesses.pi: Needs a file path and a list of models")
+    pi = data["harnesses"].get("pi", {"file": "models.json", "models": []})
+    if not isinstance(pi, dict) or not isinstance(pi.get("file"), str) or not Path(pi["file"]).name or not _texts(pi.get("models")):
+        found.append("harnesses.pi: Needs the path of Pi's models.json and a list of models. Without Pi, leave the path as it is")
     else:
         found += [f"harnesses.pi.models[{i}]: There is no model called {name!r}"
                   for i, name in enumerate(pi["models"]) if name not in data["models"]]

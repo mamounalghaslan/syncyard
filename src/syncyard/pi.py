@@ -17,10 +17,17 @@ class HarnessError(RuntimeError):
 @dataclass(frozen=True)
 class Entry:
     name: str
+    provider: str
     port: int
     context: int
     images: bool
-    max_tokens: int | None
+    max_tokens: int
+
+
+def chosen(entries: list[Entry], name: str, port: int) -> Entry | None:
+    """The entry that counts if a model is in Pi more than once: one on the right port, or else the first."""
+    named = [e for e in entries if e.name == name]
+    return next((e for e in named if e.port == port), named[0] if named else None)
 
 
 @dataclass(frozen=True)
@@ -38,14 +45,18 @@ class Wanted:
 def _port(provider: dict) -> int | None:
     """The port of a provider on this PC, or None for any other."""
     try:
-        url = urlsplit(provider.get("baseUrl", ""))
+        url = urlsplit(str(provider.get("baseUrl")))
         return (url.port or 80) if url.hostname in LOCAL else None
     except ValueError:
         return None
 
 
 def _images(model: dict) -> bool:
-    return "image" in model.get("input", [])
+    return isinstance(model.get("input"), list) and "image" in model["input"]
+
+
+def _number(value: object) -> int:
+    return value if isinstance(value, int) else 0
 
 
 class Pi:
@@ -81,14 +92,18 @@ class Pi:
             write_atomic(self.file, text)
 
     @staticmethod
-    def _local(data: dict) -> list[tuple[int, dict]]:
-        return [(port, p) for p in data["providers"].values() if (port := _port(p)) is not None]
+    def _local(data: dict) -> dict[str, int]:
+        """The providers on this PC, with their ports."""
+        return {key: port for key, p in data["providers"].items() if (port := _port(p)) is not None}
+
+    def _entries(self, data: dict) -> list[Entry]:
+        return [Entry(m["id"], key, port, _number(m.get("contextWindow")), _images(m), _number(m.get("maxTokens")))
+                for key, port in self._local(data).items() for m in data["providers"][key].get("models", [])]
 
     def entries(self) -> list[Entry]:
         if not self.file.exists():
             return []
-        return [Entry(m["id"], port, m.get("contextWindow", 0), _images(m), m.get("maxTokens"))
-                for port, provider in self._local(self._load()[0]) for m in provider.get("models", [])]
+        return self._entries(self._load()[0])
 
     def default_model(self) -> str | None:
         try:
@@ -96,37 +111,42 @@ class Pi:
         except (OSError, ValueError, AttributeError):
             return None
 
-    def put(self, wanted: Wanted) -> None:
+    def put(self, *wanted: Wanted) -> None:
+        """Add or update models, in one write."""
         data, before = self._load()
-        local = self._local(data)
-        target = next((p for port, p in local if port == wanted.port), None)
+        for one in wanted:
+            self._put(data, one)
+        self._save(data, before)
+
+    def _put(self, data: dict, wanted: Wanted) -> None:
+        providers, known = data["providers"], chosen(self._entries(data), wanted.name, wanted.port)
+        if known and known.port == wanted.port:
+            target = known.provider
+        else:
+            target = next((key for key, port in self._local(data).items() if port == wanted.port), None)
         if target is None:
-            name, n = wanted.runtime, 1
-            while name in data["providers"]:
+            target, n = wanted.runtime, 1
+            while target in providers:
                 n += 1
-                name = f"{wanted.runtime}-{n}"
-            target = {"name": wanted.runtime, "baseUrl": f"http://127.0.0.1:{wanted.port}/v1", "api": "openai-completions",
-                      "apiKey": "none", **wanted.options, "models": []}
-            data["providers"][name] = target
-        homes = [p for _, p in local if any(m["id"] == wanted.name for m in p.get("models", []))]
-        home = target if target in homes else homes[0] if homes else None
-        if home is None:
+                target = f"{wanted.runtime}-{n}"
+            providers[target] = {"name": wanted.runtime, "baseUrl": f"http://127.0.0.1:{wanted.port}/v1", "api": "openai-completions",
+                                 "apiKey": "none", **wanted.options, "models": []}
+        if known:
+            entry = next(m for m in providers[known.provider]["models"] if m["id"] == wanted.name)
+        else:
             entry = {"id": wanted.name, "name": wanted.title, "reasoning": wanted.thinking, "input": ["text"],
                      "contextWindow": wanted.context, "maxTokens": min(wanted.context // 4, 32768)}
-        else:
-            entry = next(m for m in home["models"] if m["id"] == wanted.name)
-        if home is not target:
-            if home is not None:
-                home["models"].remove(entry)
-            target.setdefault("models", []).append(entry)
+        if not known or known.provider != target:
+            if known:
+                providers[known.provider]["models"].remove(entry)
+            providers[target].setdefault("models", []).append(entry)
         entry["contextWindow"] = wanted.context
         if _images(entry) != wanted.images:
             entry["input"] = ["text", "image"] if wanted.images else ["text"]
-        self._save(data, before)
 
-    def remove(self, name: str) -> None:
+    def remove(self, name: str, provider: str) -> None:
         data, before = self._load()
-        for _, provider in self._local(data):
-            if "models" in provider:
-                provider["models"] = [m for m in provider["models"] if m["id"] != name]
+        if provider in self._local(data):
+            held = data["providers"][provider]
+            held["models"] = [m for m in held.get("models", []) if m["id"] != name]
         self._save(data, before)

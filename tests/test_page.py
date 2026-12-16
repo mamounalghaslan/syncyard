@@ -451,3 +451,70 @@ def test_opens_on_the_running_model(page, web):
     web.app.start("b", "First")
     page.reload()
     expect(page.locator("#title")).to_have_text("B")
+
+
+# ---- Timing, and what can go wrong
+
+def test_save_and_start_starts_what_was_saved(page, web):
+    started = []
+    page.route("**/api/start", lambda r: (started.append(r.request.post_data_json["version"]), r.fulfill(json={})))
+    # The look after saving is slow, so the one-second look overtakes it
+    page.evaluate("""() => { const real = window.fetch; let saved = false, n = 0
+      window.fetch = async (url, options) => { const answer = await real(url, options)
+        if (url.endsWith("/versions")) saved = true
+        else if (saved && url.endsWith("/state") && n < 2) await new Promise(done => setTimeout(done, [1200, 1500][n++]))
+        return answer } }""")
+    page.locator("#f-context").fill("4096")
+    page.locator("#name").fill("Big")
+    page.locator("#start").click()
+    wait(lambda: page.wait_for_timeout(50) or started)
+    assert started == ["Big"]
+    expect(page.locator("#f-context")).to_have_value("4096")
+
+
+def test_double_click_saves_once(page, web):
+    page.locator("#f-context").fill("4096")
+    page.locator("#save").dblclick()
+    expect(page.locator("#versions button")).to_have_count(2)
+    page.wait_for_timeout(500)
+    assert len(setup(web)["models"]["a"]["versions"]) == 2
+
+
+def test_typed_port_stays_when_a_runtime_is_added(page, web):
+    button(page, "Runtimes", "#tabs").click()
+    page.locator("#r-0-port").fill("7777")
+    change(web, lambda d: d["runtimes"].update({"another one": d["runtimes"]["fake"] | {"port": free_port()}}))
+    expect(page.locator("#r-list")).to_contain_text("another one")
+    expect(page.locator("#r-0-port")).to_have_value("7777")
+    button(page, "Save", "#runtimesPage").click()
+    expect(page.locator("#r-save")).to_be_disabled()
+    assert setup(web)["runtimes"]["fake"]["port"] == 7777
+
+
+def test_page_appears_once_the_backend_answers(browser, web):
+    page, asked = browser.new_page(), []
+    page.route("**/api/overview", lambda r: r.continue_() if asked else (asked.append(1), r.abort()))
+    page.goto(f"http://127.0.0.1:{web.server_address[1]}/")
+    expect(page.locator("#modelsPage")).to_be_visible()
+    expect(page.locator("#title")).to_have_text("A")
+    page.close()
+
+
+def test_hidden_model_has_no_open_button(harnesses, web):
+    harnesses.locator("#h-all").click()
+    expect(button(row(harnesses, "b"), "Open", ":scope")).to_have_count(1)
+    change(web, lambda d: d["models"]["b"].update(hidden=True))
+    expect(button(row(harnesses, "b"), "Open", ":scope")).to_have_count(0)
+    expect(row(harnesses, "b")).to_contain_text("matches")
+
+
+def test_another_copy_can_be_removed_alone(harnesses, web):
+    data = json.loads(web.app.pi.file.read_text())
+    data["providers"]["old"] = {"baseUrl": "http://127.0.0.1:1/v1", "models": [{"id": "a", "contextWindow": 5}]}
+    put(web.app.pi.file, json.dumps(data))
+    copy = harnesses.locator("#h-models tr", has_text="another copy")
+    button(copy, "Remove", ":scope").click()
+    expect(harnesses.locator("#askText")).to_contain_text("Only this copy")
+    answer(harnesses, "Remove")
+    expect(copy).to_have_count(0)
+    assert in_pi(web) == ["a", "b", "ghost"]
