@@ -1,26 +1,10 @@
 import http.client
 import json
-import os
-import threading
 
 import pytest
 from conftest import wait
 
 from syncyard import cli
-from syncyard.app import App
-from syncyard.runner import Runner
-from syncyard.web import serve
-
-
-@pytest.fixture
-def web(store):
-    runner = Runner(f"syncyard-test-{os.getpid()}.service")
-    server = serve(App(store, runner), 0)
-    threading.Thread(target=server.serve_forever, args=(0.05,), daemon=True).start()
-    yield server
-    server.shutdown()
-    server.server_close()
-    runner.stop()
 
 
 def ask(web, method, path, body=None, headers={}):

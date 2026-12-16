@@ -2,12 +2,16 @@ import json
 import os
 import socket
 import sys
+import threading
 import time
 from pathlib import Path
 
 import pytest
 
+from syncyard.app import App
 from syncyard.config import Store
+from syncyard.runner import Runner
+from syncyard.web import serve
 
 FAKE_SERVER = str(Path(__file__).with_name("fake_server.py"))
 
@@ -73,3 +77,14 @@ def store(config, tmp_path) -> Store:
     path.parent.mkdir()
     path.write_text(json.dumps(config))
     return Store(path, tmp_path / "state")
+
+
+@pytest.fixture
+def web(store):
+    runner = Runner(f"syncyard-test-{os.getpid()}.service")
+    server = serve(App(store, runner), 0)
+    threading.Thread(target=server.serve_forever, args=(0.05,), daemon=True).start()
+    yield server
+    server.shutdown()
+    server.server_close()
+    runner.stop()

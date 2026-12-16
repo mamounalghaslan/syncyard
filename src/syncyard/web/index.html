@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Syncyard</title>
+<link rel="icon" href="icon.svg">
+<link rel="stylesheet" href="style.css">
+<script type="module" src="app.js"></script>
+<script type="module" src="models.js"></script>
+</head>
+<body>
+<nav id="tabs" aria-label="Pages"><svg class="logo" viewBox="0 -50 5540 1020" role="img" aria-label="Syncyard"><g id="logo"><path class="word" d="M277 769Q179 769 122 724Q65 680 65 604H188Q188 636 212 653Q235 670 277 670H321Q366 670 390 653Q415 636 415 604Q415 574 398 560Q381 545 346 540L209 522Q143 513 108 471Q72 429 72 362Q72 284 124 242Q176 201 274 201H320Q412 201 468 243Q524 285 526 355H402Q401 329 379 314Q357 298 320 298H274Q234 298 213 314Q192 331 192 359Q192 384 208 396Q223 408 253 411L382 429Q458 438 496 482Q535 527 535 602Q535 682 480 726Q426 769 321 769ZM765 940 843 730 636 210H768L874 491Q883 516 892 546Q901 575 905 600Q908 575 916 546Q925 516 934 491L1032 210H1164L896 940ZM1277 760V210H1399V313Q1409 261 1448 230Q1487 200 1547 200Q1628 200 1676 254Q1725 308 1725 399V760H1600V414Q1600 363 1574 336Q1547 308 1502 308Q1455 308 1428 336Q1402 364 1402 416V760ZM2109 770Q2038 770 1986 744Q1933 717 1904 668Q1875 620 1875 554V416Q1875 350 1904 302Q1933 253 1986 226Q2038 200 2109 200Q2212 200 2274 254Q2337 307 2340 399H2217Q2214 356 2184 332Q2155 309 2109 309Q2058 309 2029 336Q2000 364 2000 415V554Q2000 605 2029 633Q2058 661 2109 661Q2156 661 2185 638Q2214 614 2217 571H2340Q2337 663 2274 716Q2212 770 2109 770ZM3305 940 3383 730 3176 210H3308L3414 491Q3423 516 3432 546Q3441 575 3445 600Q3448 575 3456 546Q3465 516 3474 491L3572 210H3704L3436 940ZM3979 770Q3895 770 3846 722Q3798 675 3798 598Q3798 518 3853 470Q3908 423 4004 423H4138V384Q4138 301 4041 301Q3997 301 3971 318Q3945 335 3942 366H3822Q3826 292 3884 246Q3943 200 4042 200Q4147 200 4205 249Q4263 298 4263 387V760H4141V657Q4134 710 4091 740Q4048 770 3979 770ZM4019 668Q4074 668 4106 641Q4138 614 4138 569V504H4010Q3969 504 3945 527Q3921 550 3921 586Q3921 623 3946 646Q3972 668 4019 668ZM4437 760V210H4559V317Q4569 263 4608 232Q4648 200 4711 200Q4795 200 4842 254Q4889 308 4889 405V457H4764V411Q4764 361 4738 334Q4712 308 4664 308Q4614 308 4588 338Q4562 368 4562 423V760ZM5190 770Q5110 770 5060 713Q5011 656 5011 560V411Q5011 314 5060 257Q5109 200 5190 200Q5247 200 5286 229Q5326 258 5342 310L5338 184V30H5463V760H5341V660Q5326 712 5287 741Q5248 770 5190 770ZM5237 662Q5285 662 5312 633Q5338 604 5338 551V419Q5338 366 5312 337Q5285 308 5237 308Q5189 308 5162 334Q5136 360 5136 414V556Q5136 610 5162 636Q5189 662 5237 662Z"/><path fill="none" stroke="#e68e0d" stroke-width="92" stroke-linejoin="miter" d="M2535 335H2985M2893 223L3005 335L2893 447M3005 635H2555M2647 523L2535 635L2647 747"/></g></svg>
+  <button data-page="runtimes">Runtimes</button><button data-page="models">Models</button><button data-page="harnesses">Harnesses</button><button data-page="about" class="right">About</button>
+</nav>
+<div id="notice" role="status" hidden></div>
+
+<main id="modelsPage" hidden>
+  <section class="left" aria-label="Models">
+    <input id="search" type="search" placeholder="Find a model" aria-label="Find a model">
+    <div class="seg" id="filter" role="group" aria-label="Runtime"></div>
+    <div id="list" class="list"></div>
+    <small class="dim small" id="found"></small>
+  </section>
+
+  <section class="middle" id="model" aria-label="Settings">
+    <div><h2 id="title"></h2><span class="dim" id="path"></span></div>
+    <div class="group"><h3>Runtime and file</h3><div class="files" id="files"></div></div>
+    <div id="fields"></div>
+    <div class="group"><h3>Command it will run</h3><pre id="cmd"></pre></div>
+    <div class="act"><div class="row">
+      <input id="name" placeholder="Name this version (optional)" aria-label="Version name" maxlength="60">
+      <button id="undo">Undo changes</button><button id="save">Save</button><button class="primary" id="start">Start</button>
+    </div><span class="dim" id="hint"></span></div>
+  </section>
+
+  <section id="side" aria-label="Versions">
+    <div class="head"><h3>Versions</h3><button id="rename">Rename</button></div>
+    <div id="versions" class="versions"></div>
+    <h3>Harnesses</h3>
+    <div id="harnesses"></div>
+  </section>
+</main>
+
+<main id="harnessesPage" hidden></main>
+
+<main id="runtimesPage" class="wide" hidden></main>
+
+<main id="aboutPage" class="wide" hidden>
+  <section>
+    <h2><svg class="logo" viewBox="0 -50 5540 1020" role="img" aria-label="Syncyard"><use href="#logo"/></svg></h2>
+    <p>Syncyard connects the models on your disk, the runtimes that run them, and the harnesses that use them. Set a model up once, and all three stay in agreement.</p>
+    <figure class="map"><svg viewBox="0 0 700 478" role="img" aria-label="Each runtime server runs on its own, apart from Syncyard. Harnesses ask it directly, so closing Syncyard interrupts nothing. Dashed boxes are for later, or for you to add."><defs><marker id="tip" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="8" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path class="tip" d="M0 0L8 4L0 8Z"/></marker></defs>
+      <rect x="20" y="1" width="168" height="36" rx="4"/><text x="104" y="24" text-anchor="middle">You</text>
+      <rect x="498" y="1" width="196" height="36" rx="4"/><text x="596" y="24" text-anchor="middle">Your agent or script</text>
+      <rect class="yard" x="1" y="86" width="698" height="126" rx="4"/><text class="yard" x="350" y="109" text-anchor="middle">Syncyard</text>
+      <rect x="20" y="122" width="168" height="72" rx="4"/><text x="104" y="146" text-anchor="middle">Frontend</text><text class="dim" x="104" y="163" text-anchor="middle">web page in</text><text class="dim" x="104" y="180" text-anchor="middle">your browser</text>
+      <rect x="266" y="122" width="168" height="72" rx="4"/><text x="350" y="146" text-anchor="middle">Backend</text><text class="dim" x="350" y="163" text-anchor="middle">small Python service</text><text class="dim" x="350" y="180" text-anchor="middle">loads no model itself</text>
+      <rect x="512" y="122" width="168" height="72" rx="4"/><text x="596" y="146" text-anchor="middle">syncyard.json</text><text class="dim" x="596" y="163" text-anchor="middle">settings and</text><text class="dim" x="596" y="180" text-anchor="middle">saved versions</text>
+      <path d="M104 37V120" marker-end="url(#tip)"/><text class="dim" x="115" y="66" text-anchor="start">clicks</text>
+      <path d="M596 37V120" marker-end="url(#tip)"/><text class="dim" x="607" y="66" text-anchor="start">edits</text>
+      <path d="M188 158H264" marker-end="url(#tip)"/><text class="dim" x="226" y="150" text-anchor="middle">local API</text>
+      <path d="M436 158H510" marker-end="url(#tip)" marker-start="url(#tip)"/><text class="dim" x="473" y="150" text-anchor="middle">reads</text><text class="dim" x="473" y="174" text-anchor="middle">writes</text>
+      <path d="M300 194V246H89V288" marker-end="url(#tip)"/><text class="dim" x="195" y="238" text-anchor="middle">finds new models</text>
+      <path d="M350 194V288" marker-end="url(#tip)"/><text class="dim" x="361" y="272" text-anchor="start">starts, stops, checks</text>
+      <path d="M400 194V246H611V288" marker-end="url(#tip)"/><text class="dim" x="505" y="238" text-anchor="middle">adds and updates</text>
+      <rect class="group" x="1" y="290" width="176" height="186" rx="4"/><text x="89" y="313" text-anchor="middle">Model directory</text><text class="dim" x="89" y="330" text-anchor="middle">one for all models</text><rect x="13" y="346" width="152" height="34" rx="4"/><text x="89" y="368" text-anchor="middle" id="map-files-0"></text><rect x="13" y="388" width="152" height="34" rx="4"/><text x="89" y="410" text-anchor="middle" id="map-files-1"></text><rect class="later" x="13" y="430" width="152" height="34" rx="4"/><text x="89" y="452" text-anchor="middle">other formats</text>
+      <rect class="group" x="250" y="290" width="200" height="186" rx="4"/><text x="350" y="313" text-anchor="middle">Runtime servers</text><text class="dim" x="350" y="330" text-anchor="middle">one runs at a time</text><rect x="262" y="346" width="176" height="34" rx="4"/><text x="350" y="368" text-anchor="middle" id="map-runtime-0"></text><rect x="262" y="388" width="176" height="34" rx="4"/><text x="350" y="410" text-anchor="middle" id="map-runtime-1"></text><rect class="later" x="262" y="430" width="176" height="34" rx="4"/><text x="350" y="452" text-anchor="middle">any you add</text>
+      <rect class="group" x="523" y="290" width="176" height="186" rx="4"/><text x="611" y="313" text-anchor="middle">Harnesses</text><text class="dim" x="611" y="330" text-anchor="middle">keep their settings</text><rect x="535" y="346" width="152" height="34" rx="4"/><text x="611" y="368" text-anchor="middle">Pi</text><rect class="later" x="535" y="388" width="152" height="34" rx="4"/><text x="611" y="410" text-anchor="middle">Hermes</text><rect class="later" x="535" y="430" width="152" height="34" rx="4"/><text x="611" y="452" text-anchor="middle">OpenCode</text>
+      <path d="M262 363H167" marker-end="url(#tip)"/><text class="dim" x="213" y="356" text-anchor="middle">opens</text><path d="M262 405H167" marker-end="url(#tip)"/><text class="dim" x="213" y="398" text-anchor="middle">opens</text><path d="M262 447H167" marker-end="url(#tip)"/><text class="dim" x="213" y="440" text-anchor="middle">opens</text>
+      <path d="M523 316H452" marker-end="url(#tip)"/><text class="dim" x="487" y="308" text-anchor="middle">asks</text></svg>
+      <figcaption>Each runtime server runs on its own, apart from Syncyard. Harnesses ask it directly, so closing Syncyard interrupts nothing. Dashed boxes are for later, or for you to add.</figcaption></figure>
+    <p>It assumes all your models are in a single directory; subfolders are fine. Download a model there, from Hugging Face or anywhere else, and Syncyard takes care of the rest: it finds the model, matches it to a runtime that can open it, and gives you settings to start from.</p>
+    <p>Everything it knows is in one JSON file: runtimes, models with their saved versions, and harnesses. Point your own agent or script at that file to change any of it. Changes are checked before they are used. Editing the file never starts or stops a model: that is always up to you.</p>
+    <pre id="a-path"></pre>
+    <p>Syncyard is open source. Build on it, fork it, or make it your own: you're more than welcome.</p>
+    <p><a href="https://github.com/mamounalghaslan/syncyard" target="_blank" rel="noopener">github.com/mamounalghaslan/syncyard</a></p>
+  </section>
+</main>
+
+<footer aria-label="Running model">
+  <pre id="log" hidden></pre>
+  <div class="now"><span class="dot" id="dot"></span><div><strong id="nowName"></strong><br><span class="dim" id="nowInfo"></span></div></div>
+  <div class="vram" id="gpu" hidden><span class="dim" id="vramText"></span><div><i id="vramBar"></i></div></div>
+  <div class="row"><button id="restart" hidden>Restart</button><button id="chat">Open chat</button><button id="stop">Stop</button></div>
+</footer>
+
+<dialog id="ask" aria-labelledby="askTitle"><form method="dialog"><h2 id="askTitle"></h2><p id="askText"></p>
+  <input id="askInput" aria-labelledby="askTitle"><div class="row" id="askButtons"></div></form></dialog>
+</body>
+</html>

@@ -122,7 +122,7 @@ def test_broken_file_is_left_alone(pi, text):
 
 
 def test_missing_file(tmp_path):
-    pi = Pi(tmp_path / "models.json", tmp_path / "b")
+    pi = Pi(tmp_path / "no pi here" / "models.json", tmp_path / "b")
     assert pi.entries() == []
     with pytest.raises(HarnessError, match="Pi's model list wasn't found"):
         pi.put(W())
@@ -136,3 +136,9 @@ def test_default_model(pi):
     assert pi.default_model() == "one"
     settings.write_text("{ nope")
     assert pi.default_model() is None
+
+
+def test_first_model_list(tmp_path):
+    pi = Pi(tmp_path / "models.json", tmp_path / "b")
+    pi.put(W())
+    assert [e.name for e in pi.entries()] == ["one"]

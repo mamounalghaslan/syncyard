@@ -56,6 +56,8 @@ class Pi:
         try:
             text = self.file.read_text("utf-8")
         except FileNotFoundError:
+            if self.file.parent.is_dir():  # Pi is here, but has no models of its own yet
+                return {"providers": {}}, '{"providers": {}}\n'
             raise HarnessError(f"Pi's model list wasn't found at {self.file}.") from None
         except (OSError, ValueError) as e:
             raise HarnessError(f"Pi's model list can't be read: {e}") from None
