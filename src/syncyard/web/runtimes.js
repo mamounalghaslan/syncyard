@@ -37,7 +37,7 @@ function mark() {
   }
   $("r-undo").disabled = !changed.length
   $("r-save").disabled = !changed.length || !!why
-  $("r-hint").textContent = changed.length ? why : "A port change reaches Pi when you start the model or press Update."
+  $("r-hint").textContent = changed.length ? why : "Program is everything before the first option, such as llama serve or llama-server. A port change reaches Pi when you start the model or press Update."
 }
 
 function field(k, id) {

@@ -7,7 +7,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
-from conftest import FAKE_SERVER, put, wait
+from conftest import FAKE_SERVER, free_port, put, wait
 from test_scan import gguf, old
 
 from syncyard.app import App, Refused
@@ -302,6 +302,27 @@ def test_runtimes(app):
     assert shown["other"]["programFound"] is False and shown["fake"]["programFound"] is True
 
 
+@pytest.mark.parametrize("text, lead", [
+    ("llama-server", ["llama-server"]), ("llama serve", ["llama", "serve"]), ("~/bin/llama serve", ["~/bin/llama", "serve"]), ("'/a b/x' run", ["/a b/x", "run"])])
+def test_program_is_everything_before_the_options(app, text, lead):
+    edit(app, lambda d: d["runtimes"]["fake"].update(command=["llama", "serve", "-m", "{file}"]))
+    assert app.overview()["runtimes"]["fake"]["program"] == "llama serve"
+    app.save_runtime("fake", text, 7000)
+    assert app.store.data["runtimes"]["fake"]["command"] == [*lead, "-m", "{file}"]
+    assert app.overview()["runtimes"]["fake"]["program"] == text
+
+
+def test_a_program_path_with_spaces(app, tmp_path):
+    program = tmp_path / "my tools" / "srv"
+    program.parent.mkdir()
+    program.write_text("")
+    program.chmod(0o755)
+    app.save_runtime("fake", str(program), 7000)
+    assert app.store.data["runtimes"]["fake"]["command"][:2] == [str(program), "--file"]
+    with pytest.raises(Refused):
+        app.save_runtime("fake", "  ", 7000)
+
+
 def test_version_text(app):
     edit(app, lambda d: d["runtimes"]["fake"].update(versionCommand=[sys.executable, "-c", "print('v1.2')"]))
     assert app.overview()["runtimes"]["fake"]["versionText"] == "v1.2"
@@ -586,3 +607,55 @@ def test_a_server_that_only_turns_thinking_on_and_off(app):
     app.start("a", "First")
     settle(app)
     assert in_pi(app, "a")["thinkingLevelMap"] == {"off": "none", "minimal": None, "low": None, "medium": None, "high": "high"}
+
+
+def default(app, provider: str, name: str) -> None:
+    put(app.pi.file.with_name("settings.json"), json.dumps({"defaultProvider": provider, "defaultModel": name}))
+
+
+def test_a_new_port_keeps_pis_default(app):
+    app.harness_put("a")
+    app.harness_put("b")
+    default(app, "syncyard-fake", "a")
+    port = free_port()
+    app.save_runtime("fake", sys.executable + " " + FAKE_SERVER, port)
+    app.harness_update_all()
+    assert {(e.provider, e.port) for e in app.pi.entries()} == {("syncyard-fake", port)}
+    shown = app.overview()["harnesses"]["pi"]
+    assert shown["lostDefault"] == "" and [e["isDefault"] for e in shown["entries"]] == [True, False]
+
+
+def test_a_lost_default_is_shown(app):
+    app.harness_put("a")
+    app.harness_put("b")
+    default(app, "syncyard-fake", "a")
+    app.add_runtime("other", f"{sys.executable} {FAKE_SERVER} --file {{file}} --name {{name}} --port {{port}}", free_port(), "*.fake", "/health")
+    app.save_version("a", "Moved", "other", {}, "")
+    app.start("a", "Moved")
+    settle(app)
+    assert pi(app)["a"].provider == "syncyard-other" and "default" in app.overview()["harnesses"]["pi"]["lostDefault"]
+    default(app, "syncyard-other", "a")
+    assert app.overview()["harnesses"]["pi"]["lostDefault"] == ""
+
+
+def test_hand_made_values_stay_for_a_runtime_without_such_settings(app):
+    app.add_runtime("other", "srv {file} --port {port}", free_port(), "*.fake", "/health")
+    app.save_version("a", "Other", "other", {}, "--ctx 8192")
+    app.harness_put("a")
+    data = json.loads(app.pi.file.read_text())
+    data["providers"]["syncyard-other"]["models"][0] |= {"contextWindow": 8192, "input": ["text", "image"]}
+    app.pi.file.write_text(json.dumps(data))
+    assert entry(app, "a")["state"] == "matches" and entry(app, "a")["note"] == ""
+    app.harness_put("a")
+    assert (pi(app)["a"].context, pi(app)["a"].images) == (8192, True)
+
+
+def test_removing_the_tuned_copy_then_the_leftover(app):
+    port = app.store.data["runtimes"]["fake"]["port"]
+    app.pi.file.write_text(json.dumps({"providers": {
+        "right": {"baseUrl": f"http://127.0.0.1:{port}/v1", "models": [{"id": "a", "name": "tuned", "contextWindow": 2048}]},
+        "old": {"baseUrl": "http://127.0.0.1:8080/v1", "models": [{"id": "a", "name": "leftover"}]}}}))
+    app.harness_remove("a", "right")
+    app.harness_remove("a", "old")
+    app.harness_put("a")
+    assert in_pi(app, "a")["name"] == "tuned"

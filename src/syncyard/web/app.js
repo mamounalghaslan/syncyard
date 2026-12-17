@@ -130,6 +130,7 @@ function drawNotice(offline) {
     buttons.push(b)
   }
   else if (state.notice) text = state.notice
+  else if (data?.harnesses.pi.lostDefault) text = data.harnesses.pi.lostDefault
   box.hidden = !text
   if (box.firstChild?.textContent !== text || box.children.length !== buttons.length + 1) box.replaceChildren(el("span", text), ...buttons)
 }

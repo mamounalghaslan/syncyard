@@ -6,10 +6,10 @@ const pi = () => data.harnesses.pi
 const behind = e => ["out of date", "not in Pi yet"].includes(e.state)
 const put = model => act(() => api("harness/put", { model }))
 
-async function remove({ name, provider, state }) {
+async function remove({ name, provider, state, isDefault }) {
   const copy = state === "another copy"
   const text = (copy ? `Only this copy, in Pi's provider ${provider}, is removed.` : "Pi's own settings for this model, such as its temperatures, come back if you add it again. The model file and its versions stay.")
-    + " Pi's file is backed up first." + (!copy && name === pi().default ? "\n\nThis is Pi's default model, so pick another default in Pi afterwards." : "")
+    + " Pi's file is backed up first." + (isDefault ? "\n\nThis is Pi's default model, so pick another default in Pi afterwards." : "")
   if (await ask(`Remove ${name} from Pi?`, text, [["ok", "Remove", "danger"], ["stay", "Cancel"]]) === "ok") act(() => api("harness/remove", { name, provider }))
 }
 
@@ -17,7 +17,7 @@ function row(e) {
   const tr = el("tr"), state = el("td", e.state, e.state === "matches" ? "fine" : "stale"), buttons = el("td"), known = e.runtime in data.runtimes
   const note = [...e.differences.map(difference), e.note].filter(Boolean).join(", ")
   if (note) state.append(el("small", note))
-  if (e.name === pi().default) state.append(el("small", "Pi's default"))
+  if (e.isDefault) state.append(el("small", "Pi's default"))
   const shown = data.models.some(m => m.name === e.model) // not if it's hidden
   const first = { matches: shown && ["Open", () => { setPage("models"); openModel(e.model) }], "out of date": ["Update", () => put(e.model)],
     "not synced": ["Sync", () => put(e.model)], "not in Pi yet": ["Add", () => put(e.model)] }[e.state]

@@ -1,6 +1,7 @@
 """Everything the page can do, and the one-second tick that keeps it all in step."""
 import copy
 import os
+import re
 import shlex
 import subprocess
 import threading
@@ -151,7 +152,7 @@ class App:
                 same = self._digest(data, unit.model, version) == unit.digest
                 if same and unit.model in data["harnesses"].get("pi", {}).get("models", []):
                     try:
-                        self.pi.put(self._wanted(data, unit.model, unit))
+                        self._tell(data, unit.model, running=unit)
                     except HarnessError as e:
                         self._notice = f"The model runs, but Pi wasn't updated. {e}"
         except (Refused, Broken, OSError) as e:
@@ -244,11 +245,14 @@ class App:
                 "versions": [{"extraArguments": []} | v | {"told": self._told(data, name, v)} for v in entry["versions"]],
                 "harness": {"in": name in by_name, "linked": name in linked,
                             "differences": self._differences(data, name, by_name[name]) if name in by_name else []}})
-        pi = {"file": str(self.pi.file), "error": error, "default": self.pi.default_model(),
-              "entries": [self._row(data, e, linked, by_name.get(e.name)) for e in entries]
+        default, lost = self.pi.default(), self.pi.lost_default()
+        pi = {"file": str(self.pi.file), "error": error,
+              "lostDefault": f"Pi's default model, {lost[1]}, isn't in its provider {lost[0]} any more. Pick a default again in Pi: "
+                             "until then it uses any other model it has a key for, also one in the cloud." if lost else "",
+              "entries": [self._row(data, e, linked, by_name.get(e.name)) | {"isDefault": e.name == default[1] and default[0] in ("", e.provider)} for e in entries]
               + [{"name": name, "provider": "", "model": name, "runtime": self._told_version(data, name)["runtime"], "context": 0, "state": "not in Pi yet",
-                  "differences": [], "note": ""} for name in linked if name not in by_name and not error]}
-        runtimes = {name: r | {"program": r["command"][0], "programFound": bool(find_program(home(r["command"][0]))),
+                  "differences": [], "note": "", "isDefault": False} for name in linked if name not in by_name and not error]}
+        runtimes = {name: r | {"program": self._lead_text(r["command"]), "programFound": bool(find_program(home(r["command"][0]))),
                                "versionText": self._version_text(r)} for name, r in data["runtimes"].items()}
         return {"configFile": str(self.store.path), "modelDirectory": data["modelDirectory"], "directoryError": self._scan.error,
                 "unopened": self._scan.unopened, "downloading": self._scan.downloading, "runtimes": runtimes, "models": models,
@@ -324,7 +328,15 @@ class App:
         context = version["settings"].get("context")
         if not context:  # left to the runtime, which then uses the model's own
             context = scanner.own_context(self._path(data, model)) or described["settings"].get("context", {}).get("default") or 32768
-        return {"port": described["port"], "context": int(context), "images": version["settings"].get("images", "off") not in ("off", "")}
+        return {"port": described["port"], "context": int(context), "images": version["settings"].get("images", "off") not in ("off", ""),
+                "guessed": tuple(key for key in ("context", "images") if key not in described["settings"])}
+
+    def _port(self, data: dict, model: str) -> int:
+        return data["runtimes"][self._told_version(data, model)["runtime"]]["port"]
+
+    def _tell(self, data: dict, *models: str, running: Unit | None = None) -> None:
+        self.pi.put(*(self._wanted(data, model, running) for model in models), ports={model: self._port(data, model) for model in data["models"]},
+                    used=[r["port"] for r in data["runtimes"].values()])
 
     def _wanted(self, data: dict, model: str, running: Unit | None = None) -> Wanted:
         version, entry = self._told_version(data, model), data["models"][model]
@@ -336,12 +348,12 @@ class App:
                       how=how, options=data["runtimes"][version["runtime"]].get("pi", {}), **self._told(data, model, version))
 
     def _chosen(self, data: dict, entries: list[Entry], model: str) -> Entry | None:
-        return chosen(entries, model, data["runtimes"][self._told_version(data, model)["runtime"]]["port"])
+        return chosen(entries, model, self._port(data, model))
 
     def _differences(self, data: dict, model: str, entry: Entry) -> list[dict]:
         told = self._told(data, model, self._told_version(data, model))
         return [{"field": label, "from": getattr(entry, key), "to": told[key]}
-                for key, label in (("port", "Port"), ("context", "Context"), ("images", "Images")) if getattr(entry, key) != told[key]]
+                for key, label in (("port", "Port"), ("context", "Context"), ("images", "Images")) if key not in told["guessed"] and getattr(entry, key) != told[key]]
 
     def _row(self, data: dict, entry: Entry, linked: list[str], counts: Entry | None) -> dict:
         runtime = next((name for name, r in data["runtimes"].items() if r["port"] == entry.port), f"port {entry.port}")
@@ -351,7 +363,8 @@ class App:
         if entry != counts:
             return row | {"state": "another copy", "note": f"In Pi's provider {entry.provider}; Syncyard looks after the one in {counts.provider}"}
         differences = self._differences(data, entry.name, entry)
-        if entry.max_tokens and entry.max_tokens > self._told(data, entry.name, self._told_version(data, entry.name))["context"]:
+        told = self._told(data, entry.name, self._told_version(data, entry.name))
+        if entry.max_tokens > (entry.context if "context" in told["guessed"] else told["context"]):
             row["note"] = f"Pi's output limit for it, {entry.max_tokens:,}, is larger than the context"
         return row | {"model": entry.name, "differences": differences,
                       "state": "not synced" if entry.name not in linked else "out of date" if differences else "matches"}
@@ -359,21 +372,23 @@ class App:
     def harness_put(self, model: str) -> None:
         with self._edit() as data:
             self._model(model, data)
-            self.pi.put(self._wanted(data, model, self.runner.status()))
+            self._tell(data, model, running=self.runner.status())
             models = data["harnesses"].setdefault("pi", {"file": "~/.pi/agent/models.json", "models": []})["models"]
             if model not in models:
                 models.append(model)
 
     def harness_update_all(self) -> None:
         with self._edit() as data:
-            self.pi.put(*(self._wanted(data, model) for model in data["harnesses"].get("pi", {}).get("models", [])))
+            self._tell(data, *data["harnesses"].get("pi", {}).get("models", []))
 
     def harness_remove(self, name: str, provider: str) -> None:
         """Remove one entry; without a provider, only stop looking after the model."""
         with self._edit() as data:
-            counts = self._chosen(data, self.pi.entries(), name) if name in data["models"] else None
+            entries = self.pi.entries()
+            counts = self._chosen(data, entries, name) if name in data["models"] else None
             if provider:
-                self.pi.remove(name, provider)
+                gone = next((e for e in entries if (e.name, e.provider) == (name, provider)), None)
+                self.pi.remove(name, provider, leftover=bool(counts and gone) and (gone != counts or gone.port != self._port(data, name)))
             models = data["harnesses"].get("pi", {}).get("models", [])
             if name in models and (not counts or counts.provider == provider):
                 models.remove(name)
@@ -383,7 +398,21 @@ class App:
     def save_runtime(self, name: str, program: str, port: int) -> None:
         with self._edit() as data:
             runtime = self._runtime(name, data)
-            runtime["command"][0], runtime["port"] = program.strip(), port
+            runtime["command"] = self._program(program) + runtime["command"][len(self._lead(runtime["command"])):]
+            runtime["port"] = port
+
+    @staticmethod
+    def _lead(command: list[str]) -> list[str]:
+        """The program and what belongs to it, such as `llama serve`: everything before the first option."""
+        end = next((i for i, item in enumerate(command) if i and (item.startswith("-") or "{" in item)), len(command))
+        return command[:end]
+
+    def _lead_text(self, command: list[str]) -> str:
+        return " ".join(item if re.fullmatch(r"[\w@%+=:,./~-]+", item) else shlex.quote(item) for item in self._lead(command))
+
+    def _program(self, text: str) -> list[str]:
+        whole = text.strip()
+        return [whole] if find_program(home(whole)) else self._split(whole) or [""]  # a path may have spaces in it
 
     def add_runtime(self, name: str, command: str, port: int, opens: str, ready: str) -> None:
         name, parts = name.strip(), self._split(command)

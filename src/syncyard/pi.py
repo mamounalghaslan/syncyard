@@ -1,7 +1,8 @@
 """Keeps the models in Pi's models.json right, and touches nothing else there."""
 import json
 import re
-from dataclasses import dataclass
+from collections.abc import Collection
+from dataclasses import dataclass, replace
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -42,6 +43,7 @@ class Wanted:
     thinking: bool
     options: dict  # from the runtime's description, for a provider that has to be created
     how: Thinking | None = None  # how its thinking is controlled, if known
+    guessed: tuple[str, ...] = ()  # values the runtime's description says nothing about: for a new entry only
 
 
 def _port(provider: dict) -> int | None:
@@ -51,6 +53,19 @@ def _port(provider: dict) -> int | None:
         return (url.port or 80) if url.hostname in LOCAL else None
     except ValueError:
         return None
+
+
+def _at_port(url: str, port: int) -> str:
+    parts = urlsplit(url)
+    place = parts.netloc[:parts.netloc.rindex(":")] if parts.port else parts.netloc
+    return parts._replace(netloc=f"{place}:{port}").geturl()
+
+
+def _parse(text: str) -> tuple[object, bool]:
+    """Read JSON the way Pi does, with // comments and trailing commas. The second answer is whether it had comments."""
+    plain = re.sub(r'("(?:\\.|[^"\\])*")|//[^\n]*', lambda m: m[1] or "", text)
+    tidy = re.sub(r'("(?:\\.|[^"\\])*")|,(\s*[}\]])', lambda m: m[1] or m[2], plain)
+    return json.loads(tidy), plain != text
 
 
 def _images(model: dict) -> bool:
@@ -95,7 +110,7 @@ class Pi:
 
     def _load(self) -> tuple[dict, str]:
         try:
-            text = self.file.read_text("utf-8")
+            text = self.file.read_text("utf-8-sig")
         except FileNotFoundError:
             if self.file.parent.is_dir():  # Pi is here, but has no models of its own yet
                 return {"providers": {}}, '{"providers": {}}\n'
@@ -103,7 +118,7 @@ class Pi:
         except (OSError, ValueError) as e:
             raise HarnessError(f"Pi's model list can't be read: {e}") from None
         try:
-            data = json.loads(text)
+            data, _ = _parse(text)
             for provider in data["providers"].values():
                 models = provider.get("models", [])
                 if not isinstance(models, list) or not all(isinstance(m, dict) and isinstance(m.get("id"), str) for m in models):
@@ -115,11 +130,15 @@ class Pi:
         return data, text
 
     def _save(self, data: dict, before: str) -> None:
+        was, comments = _parse(before)
+        if was == data:
+            return
+        if comments:
+            raise HarnessError("Pi's model list has comments, which would be lost, so nothing was changed. Remove them to let Syncyard change it.")
         indent = re.search(r"\n([ \t]+)", before)
         text = json.dumps(data, indent=indent[1] if indent else 2, ensure_ascii=False) + ("\n" if before.endswith("\n") else "")
-        if json.loads(before) != data:
-            backup(self.file, self.backups)
-            write_atomic(self.file, text)
+        backup(self.file, self.backups)
+        write_atomic(self.file, text)
 
     @staticmethod
     def _local(data: dict) -> dict[str, int]:
@@ -127,7 +146,7 @@ class Pi:
         return {key: port for key, p in data["providers"].items() if (port := _port(p)) is not None}
 
     def _entries(self, data: dict) -> list[Entry]:
-        return [Entry(m["id"], key, port, _number(m.get("contextWindow")), _images(m), _number(m.get("maxTokens")))
+        return [Entry(m["id"], key, _port(m) or port, _number(m.get("contextWindow")), _images(m), _number(m.get("maxTokens")))
                 for key, port in self._local(data).items() for m in data["providers"][key].get("models", [])]
 
     def entries(self) -> list[Entry]:
@@ -135,25 +154,52 @@ class Pi:
             return []
         return self._entries(self._load()[0])
 
-    def default_model(self) -> str | None:
+    def default(self) -> tuple[str, str]:
+        """The provider and name of the model Pi starts with, as far as they are set."""
         try:
-            return json.loads(self.file.with_name("settings.json").read_text("utf-8")).get("defaultModel")
+            settings, _ = _parse(self.file.with_name("settings.json").read_text("utf-8-sig"))
+            found = settings.get("defaultProvider", ""), settings.get("defaultModel", "")
         except (OSError, ValueError, AttributeError):
+            return "", ""
+        return found if all(isinstance(part, str) for part in found) else ("", "")
+
+    def lost_default(self) -> tuple[str, str] | None:
+        """Pi's default, if it was in a provider on this PC and isn't there any more. Pi then quietly uses any other model."""
+        provider, name = self.default()
+        try:
+            data, _ = self._load()
+        except HarnessError:
             return None
+        if provider not in self._local(data) or "models" not in data["providers"][provider]:
+            return None
+        return None if name in [m["id"] for m in data["providers"][provider]["models"]] else (provider, name)
 
-    def put(self, *wanted: Wanted) -> None:
-        """Add or update models, in one write."""
+    def put(self, *wanted: Wanted, ports: dict[str, int] = {}, used: Collection[int] = ()) -> None:
+        """Add or update models, in one write. `ports` says where every known model belongs, `used` lists the runtimes' ports."""
         data, before = self._load()
+        remembered = self._remembered()
+        count = len(remembered)
         for one in wanted:
-            self._put(data, one)
+            self._put(data, one, remembered, ports, used)
         self._save(data, before)
+        if len(remembered) < count:
+            self._remember(remembered)
 
-    def _put(self, data: dict, wanted: Wanted) -> None:
+    def _put(self, data: dict, wanted: Wanted, remembered: dict[str, dict], ports: dict[str, int], used: Collection[int]) -> None:
         providers, known = data["providers"], chosen(self._entries(data), wanted.name, wanted.port)
+        entry = known and next(m for m in providers[known.provider]["models"] if m["id"] == wanted.name)
+        if known and known.port != wanted.port and _port(entry):
+            del entry["baseUrl"]  # an address of its own, which is out of date
+            known = replace(known, port=_port(providers[known.provider]))
         if known and known.port == wanted.port:
             target = known.provider
         else:
             target = next((key for key, port in self._local(data).items() if port == wanted.port), None)
+        if target is None and known and known.port not in used and all(
+                ports.get(m["id"]) == wanted.port for m in providers[known.provider]["models"]):
+            # The whole provider got a new port. Its name stays, because Pi's default and other settings refer to it
+            target = known.provider
+            providers[target]["baseUrl"] = _at_port(providers[target]["baseUrl"], wanted.port)
         if target is None:
             target, n = f"syncyard-{wanted.runtime}", 1  # Pi has providers of its own, such as llama.cpp, and refuses a second one
             while target in providers:
@@ -161,28 +207,37 @@ class Pi:
                 target = f"syncyard-{wanted.runtime}-{n}"
             providers[target] = {"name": wanted.runtime, "baseUrl": f"http://127.0.0.1:{wanted.port}/v1", "api": "openai-completions",
                                  "apiKey": "none", **wanted.options, "models": []}
-        if known:
-            entry = next(m for m in providers[known.provider]["models"] if m["id"] == wanted.name)
-        else:
-            entry = self._remembered().get(wanted.name) or {
+        new = not known and wanted.name not in remembered
+        if not known:
+            entry = remembered.pop(wanted.name, None) or {
                 "id": wanted.name, "name": wanted.title, "reasoning": wanted.thinking, "input": ["text"],
                 "contextWindow": wanted.context, "maxTokens": min(wanted.context // 4, 32768)}
         if not known or known.provider != target:
             if known:
                 providers[known.provider]["models"].remove(entry)
+                own = {key: entry[key] for key in ("thinkingLevelMap", "compat") if key in entry}
+                if own and wanted.how and own == _thinking(wanted.how, providers[known.provider]):
+                    for key in own:  # written here for the old provider, so written again below
+                        del entry[key]
             providers[target].setdefault("models", []).append(entry)
         if wanted.how and entry.get("reasoning") and "thinkingLevelMap" not in entry and "compat" not in entry:
             entry |= _thinking(wanted.how, providers[target])
-        entry["contextWindow"] = wanted.context
-        if _images(entry) != wanted.images:
+        if new or "context" not in wanted.guessed:
+            entry["contextWindow"] = wanted.context
+        if _images(entry) != wanted.images and (new or "images" not in wanted.guessed):
             entry["input"] = ["text", "image"] if wanted.images else ["text"]
 
-    def remove(self, name: str, provider: str) -> None:
+    def _remember(self, entries: dict[str, dict]) -> None:
+        write_atomic(self.removed, json.dumps(entries, indent=2, ensure_ascii=False) + "\n")
+
+    def remove(self, name: str, provider: str, leftover: bool = False) -> None:
+        """A leftover copy never replaces what is remembered of the model."""
         data, before = self._load()
         if provider in self._local(data):
             held = data["providers"][provider]
             gone = {name: m for m in held.get("models", []) if m["id"] == name}
-            if gone:
-                write_atomic(self.removed, json.dumps(self._remembered() | gone, indent=2, ensure_ascii=False) + "\n")
+            remembered = self._remembered()
+            if gone and not (leftover and name in remembered):
+                self._remember(remembered | gone)
             held["models"] = [m for m in held.get("models", []) if m["id"] != name]
         self._save(data, before)

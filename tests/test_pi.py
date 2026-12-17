@@ -137,12 +137,16 @@ def test_missing_file(tmp_path):
 
 
 def test_default_model(pi):
-    assert pi.default_model() is None
     settings = pi.file.with_name("settings.json")
-    settings.write_text('{"defaultModel": "one"}')
-    assert pi.default_model() == "one"
-    settings.write_text("{ nope")
-    assert pi.default_model() is None
+    assert pi.default() == ("", "") and pi.lost_default() is None
+    for text, default, lost in (
+            ('{"defaultProvider": "local", "defaultModel": "one"} // mine', ("local", "one"), None),
+            ('{"defaultProvider": "local", "defaultModel": "gone"}', ("local", "gone"), ("local", "gone")),
+            ('{"defaultProvider": "cloud", "defaultModel": "gone"}', ("cloud", "gone"), None),
+            ('{"defaultProvider": "builtin", "defaultModel": "one"}', ("builtin", "one"), None),
+            ("{ nope", ("", ""), None), ("[]", ("", ""), None), ('{"defaultModel": 3}', ("", ""), None)):
+        settings.write_text(text)
+        assert (pi.default(), pi.lost_default()) == (default, lost)
 
 
 def test_first_model_list(tmp_path):
@@ -243,3 +247,91 @@ def test_a_model_that_comes_back_gets_levels_if_it_had_none(pi):
     pi.put(W(name="three", context=16384, how=Thinking(True, ("low",))))
     levels = {"minimal": None, "low": "low", "medium": None, "high": None}
     assert load(pi)["providers"]["local"]["models"][-1] == old | {"thinkingLevelMap": levels}
+
+
+def only(pi, **provider) -> None:
+    pi.file.write_text(json.dumps({"providers": {"mine": {"baseUrl": "http://localhost:9931/v1", "compat": {"k": 1}} | provider}}))
+
+
+def test_a_new_port_keeps_the_provider(pi):
+    only(pi, models=[{"id": "one"}, {"id": "two"}])
+    pi.put(W(port=9940), ports={"one": 9940, "two": 9940}, used=[9940])
+    d = load(pi)["providers"]
+    assert list(d) == ["mine"] and d["mine"]["baseUrl"] == "http://localhost:9940/v1" and [m["id"] for m in d["mine"]["models"]] == ["one", "two"]
+
+
+@pytest.mark.parametrize("ports, used", [
+    ({"one": 9940, "two": 9932}, [9940, 9932]), ({"one": 9940}, [9940]), ({"one": 9940, "two": 9940}, [9940, 9931])])
+def test_a_shared_provider_is_not_moved(pi, ports, used):
+    only(pi, models=[{"id": "one"}, {"id": "two"}])
+    pi.put(W(port=9940), ports=ports, used=used)
+    d = load(pi)["providers"]
+    assert d["mine"]["baseUrl"].endswith(":9931/v1") and [m["id"] for m in d["syncyard-fake"]["models"]] == ["one"]
+
+
+COMMENTS = """\ufeff{
+  // my models
+  "providers": {"local": {"baseUrl": "http://127.0.0.1:9931/v1", "models": [{"id": "one", "name": "a // b, ]", "contextWindow": 1},]}},
+}"""
+
+
+def test_a_file_with_comments_is_read_but_not_rewritten(pi):
+    pi.file.write_text(COMMENTS, "utf-8")
+    assert [e.name for e in pi.entries()] == ["one"]
+    with pytest.raises(HarnessError, match="comments"):
+        pi.put(W())
+    pi.put(W(context=1))  # nothing to change
+    assert pi.file.read_text("utf-8") == COMMENTS
+
+
+def test_a_file_with_trailing_commas_is_rewritten(pi):
+    pi.file.write_text(COMMENTS.replace("  // my models\n", ""), "utf-8")
+    pi.put(W())
+    assert load(pi)["providers"]["local"]["models"][0] == {"id": "one", "name": "a // b, ]", "contextWindow": 32768}
+
+
+def test_values_syncyard_can_only_guess_are_left_alone(pi):
+    before = load(pi)
+    pi.put(W(context=999, images=True, guessed=("context", "images")))
+    assert load(pi) == before
+    pi.put(W(name="new", context=4096, guessed=("context", "images")))
+    assert load(pi)["providers"]["local"]["models"][-1]["contextWindow"] == 4096
+
+
+def test_levels_follow_a_model_to_another_runtime(pi):
+    how = Thinking(True, ("low", "high"))
+    pi.put(W(name="new", port=7001, runtime="x", thinking=True, how=how, options=SWITCH))
+    pi.put(W(name="new", port=7002, runtime="y", thinking=True, how=how, options={"compat": {"thinkingFormat": "openai"}}))
+    entry = load(pi)["providers"]["syncyard-y"]["models"][0]
+    assert entry["thinkingLevelMap"]["off"] == "none" and "compat" not in entry
+    pi.put(W(name="new", port=7001, runtime="x", thinking=True, how=how, options=SWITCH))
+    assert load(pi)["providers"]["syncyard-x"]["models"][0]["compat"]["chatTemplateKwargs"] == VALUES
+
+
+def test_levels_set_by_hand_move_along(pi):
+    d = load(pi)
+    d["providers"]["old"]["models"][0] |= {"thinkingLevelMap": {"low": "x"}, "compat": {"y": 1}}
+    pi.file.write_text(json.dumps(d))
+    pi.put(W(name="three", context=16384, thinking=True, how=Thinking(True, ("low",))))
+    assert load(pi)["providers"]["local"]["models"][-1] == d["providers"]["old"]["models"][0]
+
+
+def test_an_address_of_its_own(pi):
+    d = load(pi)
+    d["providers"]["local"]["models"][0]["baseUrl"] = "http://127.0.0.1:8081/v1"
+    pi.file.write_text(json.dumps(d))
+    assert pi.entries()[0].port == 8081
+    pi.put(W())
+    assert pi.entries()[0].port == 9931 and "baseUrl" not in load(pi)["providers"]["local"]["models"][0]
+
+
+def test_a_leftover_copy_does_not_replace_what_is_remembered(pi):
+    d = load(pi)
+    d["providers"]["old"]["models"].append({"id": "one", "name": "leftover"})
+    pi.file.write_text(json.dumps(d))
+    tuned = d["providers"]["local"]["models"][0]
+    pi.remove("one", "local")
+    pi.remove("one", "old", leftover=True)
+    pi.put(W())
+    assert load(pi)["providers"]["local"]["models"][-1] == tuned
+    assert "one" not in json.loads(pi.removed.read_text())  # it is in Pi again
