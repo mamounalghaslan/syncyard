@@ -541,5 +541,6 @@ def test_two_questions_at_once_are_both_answered(page):
 def test_lost_default_is_shown_everywhere(page, web):
     web.app.pi.file.parent.mkdir(exist_ok=True)
     web.app.pi.file.write_text('{"providers": {"l": {"baseUrl": "http://127.0.0.1:1/v1", "models": []}}}')
+    web.app.pi.see([1])
     web.app.pi.file.with_name("settings.json").write_text('{"defaultProvider": "l", "defaultModel": "a"}')
     expect(page.locator("#notice")).to_contain_text("Pi's default model, a, isn't in its provider l any more")

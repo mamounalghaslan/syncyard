@@ -365,7 +365,8 @@ class App:
             return row | {"state": "another copy", "note": f"In Pi's provider {entry.provider}; Syncyard looks after the one in {counts.provider}"}
         differences = self._differences(data, entry.name, entry)
         told = self._told(data, entry.name, self._told_version(data, entry.name))
-        if entry.max_tokens > (entry.context if "context" in told["guessed"] else told["context"]):
+        context = entry.context if "context" in told["guessed"] else told["context"]
+        if context and entry.max_tokens > context:
             row["note"] = f"Pi's output limit for it, {entry.max_tokens:,}, is larger than the context"
         return row | {"model": entry.name, "differences": differences,
                       "state": "not synced" if entry.name not in linked else "out of date" if differences else "matches"}
@@ -385,12 +386,11 @@ class App:
     def harness_remove(self, name: str, provider: str) -> None:
         """Remove one entry; without a provider, only stop looking after the model."""
         with self._edit() as data:
-            entries = self.pi.entries()
+            entries, models = self.pi.entries(), data["harnesses"].get("pi", {}).get("models", [])
             counts = self._chosen(data, entries, name) if name in data["models"] else None
             if provider:
                 gone = next((e for e in entries if (e.name, e.provider) == (name, provider)), None)
-                self.pi.remove(name, provider, leftover=bool(counts and gone) and (gone != counts or gone.port != self._port(data, name)))
-            models = data["harnesses"].get("pi", {}).get("models", [])
+                self.pi.remove(name, provider, leftover=name not in models or bool(counts and gone) and (gone != counts or gone.port != self._port(data, name)))
             if name in models and (not counts or counts.provider == provider):
                 models.remove(name)
 
@@ -399,7 +399,9 @@ class App:
     def save_runtime(self, name: str, program: str, port: int) -> None:
         with self._edit() as data:
             runtime = self._runtime(name, data)
-            runtime["command"] = self._program(program) + runtime["command"][len(self._lead(runtime["command"])):]
+            if program.strip() != self._lead_text(runtime["command"]):
+                runtime["command"] = self._program(program) + runtime["command"][len(self._lead(runtime["command"])):]
+            self.pi.see([runtime["port"]])
             runtime["port"] = port
 
     @staticmethod
@@ -413,7 +415,14 @@ class App:
 
     def _program(self, text: str) -> list[str]:
         whole = text.strip()
-        return [whole] if find_program(home(whole)) else self._split(whole) or [""]  # a path may have spaces in it
+        if find_program(home(whole)):
+            return [whole]  # a path may have spaces in it
+        parts = self._split(whole) or [""]
+        if self._lead(parts) != parts:
+            raise Refused("Only the program goes here, without options. Those are in the setup file, or use Add runtime.")
+        if len(parts) > 1 and whole.startswith(("/", "~/")) and not find_program(home(parts[0])):
+            raise Refused(f"{parts[0]} wasn't found. If the path has a space in it, put the path in quotes.")
+        return parts
 
     def add_runtime(self, name: str, command: str, port: int, opens: str, ready: str) -> None:
         name, parts = name.strip(), self._split(command)

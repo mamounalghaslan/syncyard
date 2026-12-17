@@ -139,6 +139,7 @@ def test_missing_file(tmp_path):
 def test_default_model(pi):
     settings = pi.file.with_name("settings.json")
     assert pi.default() == ("", "") and pi.lost_default() is None
+    pi.see([9931])
     for text, default, lost in (
             ('{"defaultProvider": "local", "defaultModel": "one"} // mine', ("local", "one"), None),
             ('{"defaultProvider": "local", "defaultModel": "gone"}', ("local", "gone"), ("local", "gone")),
@@ -255,6 +256,7 @@ def only(pi, **provider) -> None:
 
 def test_a_new_port_keeps_the_provider(pi):
     only(pi, models=[{"id": "one"}, {"id": "two"}])
+    pi.see([9931])
     pi.put(W(port=9940), ports={"one": 9940, "two": 9940}, used=[9940])
     d = load(pi)["providers"]
     assert list(d) == ["mine"] and d["mine"]["baseUrl"] == "http://localhost:9940/v1" and [m["id"] for m in d["mine"]["models"]] == ["one", "two"]
@@ -264,6 +266,7 @@ def test_a_new_port_keeps_the_provider(pi):
     ({"one": 9940, "two": 9932}, [9940, 9932]), ({"one": 9940}, [9940]), ({"one": 9940, "two": 9940}, [9940, 9931])])
 def test_a_shared_provider_is_not_moved(pi, ports, used):
     only(pi, models=[{"id": "one"}, {"id": "two"}])
+    pi.see([9931])
     pi.put(W(port=9940), ports=ports, used=used)
     d = load(pi)["providers"]
     assert d["mine"]["baseUrl"].endswith(":9931/v1") and [m["id"] for m in d["syncyard-fake"]["models"]] == ["one"]
@@ -335,3 +338,52 @@ def test_a_leftover_copy_does_not_replace_what_is_remembered(pi):
     pi.put(W())
     assert load(pi)["providers"]["local"]["models"][-1] == tuned
     assert "one" not in json.loads(pi.removed.read_text())  # it is in Pi again
+
+
+def test_the_address_of_another_server_is_never_changed(pi):
+    only(pi, models=[{"id": "one"}, {"id": "two"}])  # on a port no runtime ever had
+    pi.put(W(port=9940), ports={"one": 9940, "two": 9940}, used=[9940])
+    d = load(pi)["providers"]
+    assert d["mine"]["baseUrl"].endswith(":9931/v1") and [m["id"] for m in d["mine"]["models"]] == ["two"]
+
+
+def test_a_default_that_was_moved_is_lost(pi):
+    pi.file.with_name("settings.json").write_text('{"defaultProvider": "old", "defaultModel": "three"}')
+    pi.put(W(name="three", port=9940), used=[9940])
+    assert pi.lost_default() == ("old", "three")
+
+
+def test_a_default_that_was_removed_is_lost(pi):
+    pi.file.with_name("settings.json").write_text('{"defaultProvider": "old", "defaultModel": "three"}')
+    pi.remove("three", "old")
+    assert pi.lost_default() == ("old", "three")
+
+
+def test_a_default_that_pi_knows_itself_is_not_lost(pi):
+    """Pi adds the models listed here to its own for that provider."""
+    d = load(pi)
+    d["providers"]["anthropic"] = {"baseUrl": "http://localhost:4000", "models": [{"id": "mine"}]}
+    pi.file.write_text(json.dumps(d))
+    pi.file.with_name("settings.json").write_text('{"defaultProvider": "anthropic", "defaultModel": "built-in"}')
+    pi.put(W(), used=[9931])
+    assert pi.lost_default() is None
+
+
+@pytest.mark.parametrize("text", ["{ nope", "[]", '{"mine": "x"}'])
+def test_unreadable_memory_of_providers(pi, text):
+    pi.seen.parent.mkdir(exist_ok=True)
+    pi.seen.write_text(text)
+    assert len(pi.entries()) == 3
+    pi.put(W(), used=[9931])
+    assert json.loads(pi.seen.read_text())["local"] == 9931
+
+
+def test_a_model_that_comes_back_forgets_its_old_address(pi):
+    d = load(pi)
+    d["providers"]["local"]["models"][0]["baseUrl"] = "http://127.0.0.1:9931/v1"
+    d["providers"]["old"]["models"][0]["baseUrl"] = "https://example.com/v1"
+    pi.file.write_text(json.dumps(d))
+    pi.remove("one", "local")
+    pi.remove("three", "old")
+    pi.put(W(port=9940), W(name="three", port=9940))
+    assert [m.get("baseUrl") for m in load(pi)["providers"]["syncyard-fake"]["models"]] == [None, "https://example.com/v1"]

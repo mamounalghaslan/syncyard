@@ -304,7 +304,7 @@ def test_runtimes(app):
 
 
 @pytest.mark.parametrize("text, lead", [
-    ("llama-server", ["llama-server"]), ("llama serve", ["llama", "serve"]), ("~/bin/llama serve", ["~/bin/llama", "serve"]), ("'/a b/x' run", ["/a b/x", "run"])])
+    ("llama-server", ["llama-server"]), ("llama serve", ["llama", "serve"]), ("'~/bin/my llama' serve", ["~/bin/my llama", "serve"]), ("'/a b/x' run", ["/a b/x", "run"])])
 def test_program_is_everything_before_the_options(app, text, lead):
     edit(app, lambda d: d["runtimes"]["fake"].update(command=["llama", "serve", "-m", "{file}"]))
     assert app.overview()["runtimes"]["fake"]["program"] == "llama serve"
@@ -322,6 +322,28 @@ def test_a_program_path_with_spaces(app, tmp_path):
     assert app.store.data["runtimes"]["fake"]["command"][:2] == [str(program), "--file"]
     with pytest.raises(Refused):
         app.save_runtime("fake", "  ", 7000)
+
+
+def test_a_program_with_options_is_refused(app):
+    before = app.store.data["runtimes"]["fake"]["command"]
+    for text in ("python -m llama_cpp.server", "srv {file}"):
+        with pytest.raises(Refused, match="options"):
+            app.save_runtime("fake", text, 7000)
+    assert app.store.data["runtimes"]["fake"]["command"] == before
+
+
+def test_a_path_with_spaces_that_is_not_there_needs_quotes(app):
+    with pytest.raises(Refused, match="quotes"):
+        app.save_runtime("fake", "/not/my tools/srv", 7000)
+    app.save_runtime("fake", "'/not/my tools/srv'", 7000)
+    assert app.store.data["runtimes"]["fake"]["command"][:2] == ["/not/my tools/srv", "--file"]
+
+
+def test_a_new_port_for_a_program_that_is_not_there(app):
+    edit(app, lambda d: d["runtimes"]["fake"].update(command=["~/bin/llama", "serve", "-m", "{file}"]))
+    app.save_runtime("fake", app.overview()["runtimes"]["fake"]["program"], 7001)
+    runtime = app.store.data["runtimes"]["fake"]
+    assert (runtime["command"], runtime["port"]) == (["~/bin/llama", "serve", "-m", "{file}"], 7001)
 
 
 def test_version_text(app):
@@ -660,6 +682,57 @@ def test_removing_the_tuned_copy_then_the_leftover(app):
     app.harness_remove("a", "old")
     app.harness_put("a")
     assert in_pi(app, "a")["name"] == "tuned"
+
+
+def test_removing_the_tuned_copy_then_another_on_the_same_port(app):
+    port = app.store.data["runtimes"]["fake"]["port"]
+    app.pi.file.write_text(json.dumps({"providers": {
+        "right": {"baseUrl": f"http://127.0.0.1:{port}/v1", "models": [{"id": "a", "name": "tuned", "contextWindow": 2048}]},
+        "copy": {"baseUrl": f"http://127.0.0.1:{port}/v1", "models": [{"id": "a", "name": "bare"}]}}}))
+    app.harness_put("a")
+    app.harness_remove("a", "right")
+    app.harness_remove("a", "copy")
+    app.harness_put("a")
+    assert in_pi(app, "a")["name"] == "tuned"
+
+
+@pytest.mark.parametrize("by_hand", [False, True])
+def test_a_new_port_leaves_another_local_server_alone(app, by_hand):
+    other = {"baseUrl": "http://127.0.0.1:1234/v1", "models": [{"id": "a", "name": "theirs"}]}
+    app.pi.file.write_text(json.dumps({"providers": {"lmstudio": other}}))
+    app.harness_put("b")
+    data = json.loads(app.pi.file.read_text())
+    data["providers"]["syncyard-fake"]["models"].append({"id": "a", "name": "ours"})
+    app.pi.file.write_text(json.dumps(data))
+    app.harness_put("a")
+    port = free_port()
+    if by_hand:
+        edit(app, lambda d: d["runtimes"]["fake"].update(port=port))
+    else:
+        app.save_runtime("fake", sys.executable + " " + FAKE_SERVER, port)
+    assert [(e["provider"], e["state"]) for e in app.overview()["harnesses"]["pi"]["entries"] if e["name"] == "a"] == [
+        ("lmstudio", "another copy"), ("syncyard-fake", "out of date")]
+    app.harness_update_all()
+    providers = json.loads(app.pi.file.read_text())["providers"]
+    assert providers["lmstudio"] == other and providers["syncyard-fake"]["baseUrl"] == f"http://127.0.0.1:{port}/v1"
+    assert [m["id"] for m in providers["syncyard-fake"]["models"]] == ["b", "a"]
+
+
+def test_a_provider_made_by_hand_also_follows_a_new_port(app):
+    old = app.store.data["runtimes"]["fake"]["port"]
+    app.pi.file.write_text(json.dumps({"providers": {"mine": {"baseUrl": f"http://127.0.0.1:{old}/v1", "models": [{"id": "a"}]}}}))
+    port = free_port()
+    app.save_runtime("fake", sys.executable + " " + FAKE_SERVER, port)
+    app.harness_put("a")
+    assert [(e.provider, e.port) for e in app.pi.entries()] == [("mine", port)]
+
+
+def test_an_output_limit_without_a_known_context(app):
+    port = free_port()
+    app.add_runtime("other", "srv {file} --port {port}", port, "*.fake", "/health")
+    app.save_version("a", "Other", "other", {}, "")
+    app.pi.file.write_text(json.dumps({"providers": {"x": {"baseUrl": f"http://127.0.0.1:{port}/v1", "models": [{"id": "a", "maxTokens": 4096}]}}}))
+    assert entry(app, "a")["note"] == ""
 
 
 def test_revision_notices_an_installed_program_and_a_restart(app, tmp_path):

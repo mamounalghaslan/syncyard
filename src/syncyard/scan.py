@@ -93,12 +93,12 @@ def _words(path: Path) -> frozenset[str]:
     return frozenset(re.findall(r"[^\W_]+", NOISE.sub(" ", PART.sub("", path.stem).lower())))
 
 
-def _image_for(model: Path, models: list[Path], images: list[Path]) -> Path | None:
-    """The image file named after the model, or the only one if it can't belong to another model."""
+def _image_for(model: Path, models: list[Path], images: list[Path], settled: bool) -> Path | None:
+    """The image file named after the model, or the only one if it can't belong to another model, also not to one still arriving."""
     named = [image for image in images if _words(image) and _words(image) <= _words(model)]
     if named:
         return max(named, key=lambda image: len(_words(image)))
-    alone = len({_words(m) for m in models}) == 1 and len({_words(i) for i in images}) == 1
+    alone = settled and len({_words(m) for m in models}) == 1 and len({_words(i) for i in images}) == 1
     return images[0] if alone else None
 
 
@@ -147,7 +147,8 @@ def scan(directory: Path, runtimes: dict, now: float) -> Scan:
     for model, path in zip(models, places):
         for folder in [path.parent] + [path.parent.parent] * (path.parent != directory):
             near = [p for p in places if folder == p.parent or folder == p.parent.parent and folder != directory]
-            image = _image_for(path, near, [i for i in images if i.parent == folder])
+            image = _image_for(path, near, [i for i in images if i.parent == folder],
+                               settled=not any(folder in (p.parent, p.parent.parent) for p in downloading))
             if image:
                 model.companions["mmproj"] = str(image.relative_to(directory))
                 break
@@ -186,11 +187,11 @@ def thinking(path: Path) -> Thinking | None:
         return None
     if not isinstance(template, str):
         return None
-    found = re.findall(_NAME, " ".join(ALL_EFFORTS.findall(template)))
-    if not found:
+    found, little = re.findall(_NAME, " ".join(ALL_EFFORTS.findall(template))), {"none", "off", "minimal"}
+    if not set(found) - little:  # nothing, or only what it leaves out
         for listed, compared, mapped in SOME_EFFORTS.findall(template):
             found += re.findall(_NAME, listed + compared) + re.findall(_NAME + r"\s*:", mapped)
-        if "reasoning_effort" in template and not set(found) - {"none", "off"}:
+        if "reasoning_effort" in template and not set(found) - little:
             found += ["low", "medium", "high"]  # it takes any word, and these are the usual ones
     efforts = tuple(dict.fromkeys(found))
     switch = "enable_thinking" in template

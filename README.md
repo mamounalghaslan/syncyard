@@ -51,7 +51,7 @@ To let an agent manage your models, point it at the file and at [its schema](src
 
 ## Runtimes
 
-Descriptions for [llama.cpp](https://github.com/ggml-org/llama.cpp) and Basalt are included. Those are the only two that have been tested.
+Descriptions for [llama.cpp](https://github.com/ggml-org/llama.cpp) and Basalt are included. Those are the only two that have been tested. If your llama.cpp is called `llama-server`, change **Program** on the Runtimes page from `llama serve` to `llama-server`.
 
 Any other runtime can be described without changing code, if it starts with one command, loads one model, stays in the foreground and offers an OpenAI-style API. Press **Add runtime**, or add it to the file under `runtimes`:
 
@@ -90,7 +90,9 @@ Ollama and LM Studio don't fit: they keep their own model library and load model
 
 ## Harnesses
 
-Version 1 works with [Pi](https://pi.dev). Syncyard adds, updates and removes local models in Pi's `models.json`, and leaves everything else in it alone. The file is backed up before each change. A model that you remove and add again gets its Pi settings back, and a model that is new to Pi gets the thinking levels its GGUF file lists.
+Version 1 works with [Pi](https://pi.dev). Syncyard adds, updates and removes local models in Pi's `models.json`, and leaves everything else in it alone. The file is backed up before each change. A model that you remove and add again gets its Pi settings back, and a model that is new to Pi gets the thinking levels that its GGUF file or its running server lists. Syncyard keeps the address, the context and image input in step with the model's settings. Anything else you set in Pi by hand, such as thinking levels and temperatures, is never replaced.
+
+If the file has `//` comments, Syncyard reads it but doesn't change it, because the comments would be lost.
 
 Each harness is one small piece of code, like [pi.py](src/syncyard/pi.py).
 
@@ -99,6 +101,7 @@ Each harness is one small piece of code, like [pi.py](src/syncyard/pi.py).
 - Linux with systemd 254 (2023) or newer only.
 - One model runs at a time.
 - It can be reached from this PC only, and so can the servers it starts with the included descriptions.
+- Only the account that runs Syncyard can use its page. The model servers have no such check, so other accounts on the same PC can send requests to a running model.
 - GPU memory is shown for NVIDIA cards only.
 
 ## Develop

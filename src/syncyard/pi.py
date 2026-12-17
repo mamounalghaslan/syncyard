@@ -24,12 +24,13 @@ class Entry:
     context: int
     images: bool
     max_tokens: int
+    ours: bool = False  # in a provider that was seen on a runtime's port
 
 
 def chosen(entries: list[Entry], name: str, port: int) -> Entry | None:
-    """The entry that counts if a model is in Pi more than once: one on the right port, or else the first."""
+    """The entry that counts if a model is in Pi more than once: one on the right port, or else on a runtime's old port, or else the first."""
     named = [e for e in entries if e.name == name]
-    return next((e for e in named if e.port == port), named[0] if named else None)
+    return max(named, key=lambda e: (e.port == port, e.ours), default=None)  # the first of equals
 
 
 @dataclass(frozen=True)
@@ -98,7 +99,25 @@ def _thinking(how: Thinking, provider: dict) -> dict:
 
 class Pi:
     def __init__(self, file: Path, state: Path):
-        self.file, self.backups, self.removed = file, state / "backups", state / "pi-removed.json"
+        self.file, self.backups, self.removed, self.seen = file, state / "backups", state / "pi-removed.json", state / "pi-providers.json"
+
+    def _seen(self) -> dict[str, int]:
+        """The providers that were on a runtime's port, with that port. Any other may belong to another server."""
+        try:
+            return {key: port for key, port in json.loads(self.seen.read_text("utf-8")).items() if isinstance(port, int)}
+        except (OSError, ValueError, AttributeError):
+            return {}
+
+    def see(self, used: Collection[int]) -> None:
+        """Remember which providers are on these ports, so they can follow if a runtime gets another one."""
+        try:
+            local = self._local(self._load()[0])
+        except HarnessError:
+            return
+        before = self._seen()
+        now = {key: port for key, port in local.items() if port in used or before.get(key) == port}
+        if now != before:
+            write_atomic(self.seen, json.dumps(now, indent=2, ensure_ascii=False) + "\n")
 
     def _remembered(self) -> dict[str, dict]:
         """The entries that were removed, to put back if their model is added again."""
@@ -146,7 +165,8 @@ class Pi:
         return {key: port for key, p in data["providers"].items() if (port := _port(p)) is not None}
 
     def _entries(self, data: dict) -> list[Entry]:
-        return [Entry(m["id"], key, _port(m) or port, _number(m.get("contextWindow")), _images(m), _number(m.get("maxTokens")))
+        seen = self._seen()
+        return [Entry(m["id"], key, _port(m) or port, _number(m.get("contextWindow")), _images(m), _number(m.get("maxTokens")), seen.get(key) == port)
                 for key, port in self._local(data).items() for m in data["providers"][key].get("models", [])]
 
     def entries(self) -> list[Entry]:
@@ -164,7 +184,9 @@ class Pi:
         return found if all(isinstance(part, str) for part in found) else ("", "")
 
     def lost_default(self) -> tuple[str, str] | None:
-        """Pi's default, if it was in a provider on this PC and isn't there any more. Pi then quietly uses any other model."""
+        """Pi's default, if it isn't in its provider any more. Pi then quietly uses any other model.
+
+        A provider may also have models that only Pi knows, so this needs a sign that the default was listed here."""
         provider, name = self.default()
         try:
             data, _ = self._load()
@@ -172,7 +194,11 @@ class Pi:
             return None
         if provider not in self._local(data) or "models" not in data["providers"][provider]:
             return None
-        return None if name in [m["id"] for m in data["providers"][provider]["models"]] else (provider, name)
+        if name in [m["id"] for m in data["providers"][provider]["models"]]:
+            return None
+        ours = [e for e in self._entries(data) if e.ours]
+        known = self._seen().get(provider) == self._local(data)[provider] or name in self._remembered() or name in [e.name for e in ours]
+        return (provider, name) if known else None
 
     def put(self, *wanted: Wanted, ports: dict[str, int] = {}, used: Collection[int] = ()) -> None:
         """Add or update models, in one write. `ports` says where every known model belongs, `used` lists the runtimes' ports."""
@@ -184,6 +210,7 @@ class Pi:
         self._save(data, before)
         if len(remembered) < count:
             self._remember(remembered)
+        self.see(used)
 
     def _put(self, data: dict, wanted: Wanted, remembered: dict[str, dict], ports: dict[str, int], used: Collection[int]) -> None:
         providers, known = data["providers"], chosen(self._entries(data), wanted.name, wanted.port)
@@ -195,7 +222,7 @@ class Pi:
             target = known.provider
         else:
             target = next((key for key, port in self._local(data).items() if port == wanted.port), None)
-        if target is None and known and known.port not in used and all(
+        if target is None and known and known.ours and known.port not in used and all(
                 ports.get(m["id"]) == wanted.port for m in providers[known.provider]["models"]):
             # The whole provider got a new port. Its name stays, because Pi's default and other settings refer to it
             target = known.provider
@@ -209,7 +236,10 @@ class Pi:
                                  "apiKey": "none", **wanted.options, "models": []}
         new = not known and wanted.name not in remembered
         if not known:
-            entry = remembered.pop(wanted.name, None) or {
+            entry = remembered.pop(wanted.name, None)
+            if entry and _port(entry):
+                del entry["baseUrl"]  # it may be out of date by now
+            entry = entry or {
                 "id": wanted.name, "name": wanted.title, "reasoning": wanted.thinking, "input": ["text"],
                 "contextWindow": wanted.context, "maxTokens": min(wanted.context // 4, 32768)}
         if not known or known.provider != target:

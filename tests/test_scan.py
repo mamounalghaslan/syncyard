@@ -197,6 +197,17 @@ def test_the_only_model_and_the_only_image_file_belong_together(models):
     assert pairs(models) == {"a/My-Tune.gguf": "a/mmproj-Base-Model.gguf"}
 
 
+def test_no_image_file_is_guessed_while_a_model_downloads(models):
+    gguf(models / "Llama-3-8B.gguf", **MODEL)
+    gguf(models / "Gemma-4B.gguf", **MODEL)
+    gguf(models / "mmproj-Gemma-4B-F16.gguf", **IMAGE)
+    gguf(models / "q/Llama-3-8B.gguf", **MODEL)
+    gguf(models / "q/mmproj-Qwen3-VL-8B-F16.gguf", **IMAGE)
+    for folder in (models, models / "q"):
+        (folder / "Qwen3-VL-8B.gguf.part").touch()
+    assert pairs(models) == {"Gemma-4B.gguf": "mmproj-Gemma-4B-F16.gguf", "Llama-3-8B.gguf": "", "q/Llama-3-8B.gguf": ""}
+
+
 def test_older_files_without_a_type(models):
     gguf(models / "a/m.gguf", **{k: v for k, v in MODEL.items() if k != "general.type"})
     gguf(models / "a/mmproj.gguf", **{"general.architecture": "clip"})
@@ -226,6 +237,8 @@ def test_a_link_to_a_folder_inside_adds_nothing_twice(models):
     ("{% if reasoning_effort in ['low', 'medium'] %}{% elif reasoning_effort == 'high' %}", Thinking(False, ("low", "medium", "high"))),
     ("{% set effort_map = {'low': 'low', 'high': 'max'} %}{{ reasoning_effort }}", Thinking(False, ("low", "high"))),
     ("{% if reasoning_effort == 'high' %}{% endif %}{% if reasoning_effort not in ('xhigh', 'low') %}", Thinking(False, ("xhigh", "low"))),
+    ("{% if reasoning_effort not in ['none', 'minimal'] %}{% if reasoning_effort in ['low', 'high'] %}", Thinking(False, ("none", "minimal", "low", "high"))),
+    ("{% if reasoning_effort not in ['none', 'minimal'] %}{{ reasoning_effort }}", Thinking(False, ("none", "minimal", "low", "medium", "high"))),
 ])
 def test_other_ways_to_name_the_levels(models, template, how):
     gguf(models / "m.gguf", **MODEL | {"tokenizer.chat_template": template})

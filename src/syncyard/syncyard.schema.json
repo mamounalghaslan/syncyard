@@ -21,7 +21,7 @@
     },
     "modelDirectory": {
       "type": "string",
-      "description": "The one directory that holds all models. Subfolders are fine."
+      "description": "The one directory that holds all models, as a full path. Subfolders are fine."
     },
     "runtimes": {
       "type": "object",
@@ -187,7 +187,7 @@
             "properties": {
               "mmproj": {
                 "type": "string",
-                "description": "The image file."
+                "description": "The image file. Leave it empty if the model shouldn't have one; without this key, Syncyard adds one it finds."
               }
             },
             "additionalProperties": {
