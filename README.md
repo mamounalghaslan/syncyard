@@ -114,4 +114,6 @@ The page tests need Chrome, and are skipped without it. They use temporary folde
 
 Build on it, fork it, or make it your own: you're more than welcome.
 
+Made by [Mamoun Alghaslan](https://github.com/mamounalghaslan) with [Claude](https://claude.com/claude-code).
+
 [MIT](LICENSE)
