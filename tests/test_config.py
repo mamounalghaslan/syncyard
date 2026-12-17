@@ -185,3 +185,12 @@ def test_group_is_checked(config):
 def test_context_has_to_be_a_number(config):
     config["runtimes"]["fake"]["settings"]["context"] = {"type": "text", "arguments": []}
     assert check(config)[0] == "runtimes.fake.settings.context.type: Must be number, because harnesses need the context"
+
+
+def test_text_that_cannot_be_written_costs_no_backup(store):
+    with pytest.raises(ValueError), store.edit() as data:
+        data["models"]["a"]["title"] = "caf\udce9"
+    assert not (store.state / "backups").exists()
+    put(store.path, json.dumps(store.data | {"modelDirectory": "/caf\udce9"}))
+    store.refresh()
+    assert "can't be saved" in store.error

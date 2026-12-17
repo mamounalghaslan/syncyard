@@ -12,11 +12,13 @@ WEIGHTS = (".gguf", ".safetensors", ".onnx", ".pt", ".pth", ".ckpt", ".bin")
 UNFINISHED = (".incomplete", ".part", ".crdownload")
 SETTLED = 10  # seconds without a change before a file counts as complete
 PART = re.compile(r"-(\d{5})-of-(\d{5})$")
-# Where a chat template lists the efforts it takes: `effort not in ('high', 'low')`, or `effort_map = {"high": 0.9, ...}`
-EFFORTS = re.compile(r"effort\w*\s+(?:not\s+)?in\s*[\[(]([^\])]*)[\])]|effort\w*\s*=\s*\{([^}]*)\}")
 EFFORT_NAMES = ("none", "off", "minimal", "low", "medium", "high", "xhigh", "max")
-EFFORT = re.compile(f"[\"']({'|'.join(EFFORT_NAMES)})[\"']")
-
+_NAME = f"[\"']({'|'.join(EFFORT_NAMES)})[\"']"
+# How a chat template names the efforts it takes: all of them in `effort not in ('high', 'low')`, or else here and there
+ALL_EFFORTS = re.compile(r"effort\w*\s+not\s+in\s*[\[(]([^\])]*)[\])]")
+SOME_EFFORTS = re.compile(r"effort\w*\s+in\s*[\[(]([^\])]*)[\])]|effort\w*\s*[!=]=\s*(\S+)|effort\w*\s*=\s*\{([^}]*)\}")
+# What file names say besides which model it is
+NOISE = re.compile(r"(?<![a-z0-9])(?:i?q\d\w*|b?f\d\d\w*|fp\d\d?|int\d|ud|i1|imatrix|mmproj|gguf|model)(?![a-z0-9])")
 
 @dataclass(frozen=True)
 class Thinking:
@@ -55,22 +57,49 @@ def _header(path: Path, stat: os.stat_result) -> dict:
     return _headers[key] or {}
 
 
-def _files(directory: Path) -> dict[Path, os.stat_result]:
-    found, seen = {}, set()
-    for folder, folders, files in os.walk(directory, followlinks=True):
-        real = os.path.realpath(folder)
-        if real in seen:
-            folders.clear()
-            continue
-        seen.add(real)
-        folders[:] = sorted(f for f in folders if not f.startswith("."))
-        for name in files:
-            if not name.startswith("."):
+def _files(directory: Path) -> tuple[dict[Path, os.stat_result], int]:
+    """Every file, and how many weights have a name that isn't text, which nothing could save."""
+    found, seen, unnamed = {}, set(), 0
+    tops = [directory]
+    for top in tops:  # links to folders are added at the end, so a folder is found at its own place if it has one here
+        for folder, folders, files in os.walk(top):
+            real = os.path.realpath(folder)
+            if real in seen:
+                folders.clear()
+                continue
+            seen.add(real)
+            folders[:] = sorted(f for f in folders if not f.startswith("."))
+            tops += [path for f in folders if (path := Path(folder, f)).is_symlink()]
+            for name in files:
+                if name.startswith("."):
+                    continue
+                path = Path(folder, name)
                 try:
-                    found[Path(folder, name)] = os.stat(Path(folder, name))
+                    str(path).encode()
+                    found[path] = os.stat(path)
+                except UnicodeEncodeError:
+                    unnamed += path.suffix in WEIGHTS
                 except OSError:
                     pass  # gone, or a link to nothing
-    return found
+    return found, unnamed
+
+
+def _kind(about: dict) -> str:
+    """What a GGUF file holds; older ones don't say."""
+    return about.get("general.type") or ("mmproj" if about.get("general.architecture") == "clip" else "model")
+
+
+def _words(path: Path) -> frozenset[str]:
+    return frozenset(re.findall(r"[^\W_]+", NOISE.sub(" ", PART.sub("", path.stem).lower())))
+
+
+def _image_for(model: Path, models: list[Path], images: list[Path]) -> Path | None:
+    """The image file named after the model, or the only one if it can't belong to another model."""
+    named = [image for image in images if _words(image) and _words(image) <= _words(model)]
+    if named:
+        return max(named, key=lambda image: len(_words(image)))
+    alone = len({_words(m) for m in models}) == 1 and len({_words(i) for i in images}) == 1
+    return images[0] if alone else None
 
 
 def scan(directory: Path, runtimes: dict, now: float) -> Scan:
@@ -78,12 +107,12 @@ def scan(directory: Path, runtimes: dict, now: float) -> Scan:
         os.listdir(directory)
     except OSError as e:
         return Scan([], 0, 0, f"The model directory can't be read: {e.strerror}")
-    files = _files(directory)
+    files, unnamed = _files(directory)
     downloading = {p for p, s in files.items() if p.suffix in UNFINISHED or 0 <= now - s.st_mtime < SETTLED}
     downloading = {p for p in downloading if p.suffix in UNFINISHED + WEIGHTS or openers(p, runtimes)}
     facts = {p: _header(p, s) for p, s in files.items() if p.suffix == ".gguf" and p not in downloading}
-    images = {p.parent: p for p in sorted(facts, reverse=True) if facts[p].get("general.type") == "mmproj"}
-    used, models = set(images.values()) | {p for p in facts if facts[p].get("general.type") == "mmproj"}, []
+    images = sorted(p for p in facts if _kind(facts[p]) == "mmproj")
+    used, models, places = set(images), [], []
 
     for path in sorted(files):
         runs_on = openers(path, runtimes)
@@ -98,7 +127,7 @@ def scan(directory: Path, runtimes: dict, now: float) -> Scan:
                 downloading.add(path)
                 continue
         about = facts.get(path, {})
-        if path.suffix == ".gguf" and not (about.get("general.type") == "model" and "tokenizer.chat_template" in about):
+        if path.suffix == ".gguf" and not (_kind(about) == "model" and "tokenizer.chat_template" in about):
             continue
         if any("{folder}" in item for r in runs_on for item in runtimes[r]["command"]):
             parts = [p for p in files if path.parent in p.parents]
@@ -107,17 +136,25 @@ def scan(directory: Path, runtimes: dict, now: float) -> Scan:
         stem = PART.sub("", path.stem)
         if stem.lower() in ("config", "model"):
             stem = path.parent.name
-        image = images.get(path.parent) or (images.get(path.parent.parent) if path.parent != directory else None)
+        places.append(path)
         models.append(Found(
             file=str(path.relative_to(directory)), size=sum(files[p].st_size for p in parts),
             title=stem.replace("-", " "), name=re.sub(r"[^\w.]+", "-", stem.lower()).strip("-") or "model",
-            runtimes=runs_on, companions={"mmproj": str(image.relative_to(directory))} if image else {},
+            runtimes=runs_on, companions={},
             thinking=template is None or "enable_thinking" in template or "reasoning_effort" in template,
             context=about.get(f"{about.get('general.architecture')}.context_length")))
 
+    for model, path in zip(models, places):
+        for folder in [path.parent] + [path.parent.parent] * (path.parent != directory):
+            near = [p for p in places if folder == p.parent or folder == p.parent.parent and folder != directory]
+            image = _image_for(path, near, [i for i in images if i.parent == folder])
+            if image:
+                model.companions["mmproj"] = str(image.relative_to(directory))
+                break
+
     unopened = [p for p in files if p.suffix in WEIGHTS and p not in used and p not in downloading
                 and not (PART.search(p.stem) and any(p.parent == d.parent for d in downloading))]
-    return Scan(models, len(downloading), len(unopened), None)
+    return Scan(models, len(downloading), len(unopened) + unnamed, None)
 
 
 def openers(path: Path, runtimes: dict) -> list[str]:
@@ -149,8 +186,13 @@ def thinking(path: Path) -> Thinking | None:
         return None
     if not isinstance(template, str):
         return None
-    lists = (a or b for a, b in EFFORTS.findall(template))
-    efforts = tuple(dict.fromkeys(word for words in lists for word in EFFORT.findall(words)))
+    found = re.findall(_NAME, " ".join(ALL_EFFORTS.findall(template)))
+    if not found:
+        for listed, compared, mapped in SOME_EFFORTS.findall(template):
+            found += re.findall(_NAME, listed + compared) + re.findall(_NAME + r"\s*:", mapped)
+        if "reasoning_effort" in template and not set(found) - {"none", "off"}:
+            found += ["low", "medium", "high"]  # it takes any word, and these are the usual ones
+    efforts = tuple(dict.fromkeys(found))
     switch = "enable_thinking" in template
     return Thinking(switch, efforts) if switch or efforts else None
 

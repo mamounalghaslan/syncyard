@@ -153,8 +153,7 @@ def test_adopt_keeps_the_default_context_of_a_large_model(config):
     ("{% set resolved_reasoning_effort = reasoning_effort|default('xhigh') %}{% if resolved_reasoning_effort not in ['xhigh', \"low\"] %}{{ enable_thinking }}", Thinking(True, ("xhigh", "low"))),
     ('{% set effort_map = {"none": 0.0, "low": 0.2, "max": 0.99} %}{{ reasoning_effort }}', Thinking(False, ("none", "low", "max"))),
     ("{{ enable_thinking }}", Thinking(True, ())),
-    ("{{ enable_thinking }}{{ reasoning_effort }}", Thinking(True, ())),
-    ("{{ reasoning_effort }}", None),
+    ("{{ enable_thinking }}{{ reasoning_effort }}", Thinking(True, ("low", "medium", "high"))),
     ("plain {% if role not in ('low', 'high') %}", None),
 ])
 def test_thinking_levels_come_from_the_template(models, template, how):
@@ -165,3 +164,69 @@ def test_thinking_levels_come_from_the_template(models, template, how):
 def test_thinking_of_other_files(models):
     (models / "m.other").touch()
     assert thinking(models / "m.other") is None and thinking(models / "missing.gguf") is None
+
+
+IMAGE = {"general.type": "mmproj"}
+
+
+def pairs(models: Path) -> dict[str, str]:
+    return {m.file: m.companions.get("mmproj", "") for m in run(models).models}
+
+
+def test_each_model_in_a_shared_folder_gets_its_own_image_file(models):
+    for name in ("Gemma-3-4B-Q4_K_M", "Qwen3.5-4B-UD-IQ3_XXS", "Qwen3.5-4B-Q8_0", "Granite-4-350M"):
+        gguf(models / f"{name}.gguf", **MODEL)
+    gguf(models / "mmproj-Gemma-3-4B-F16.gguf", **IMAGE)
+    gguf(models / "Qwen3.5-4B.mmproj-bf16.gguf", **IMAGE)
+    assert pairs(models) == {"Gemma-3-4B-Q4_K_M.gguf": "mmproj-Gemma-3-4B-F16.gguf", "Granite-4-350M.gguf": "",
+                             "Qwen3.5-4B-Q8_0.gguf": "Qwen3.5-4B.mmproj-bf16.gguf", "Qwen3.5-4B-UD-IQ3_XXS.gguf": "Qwen3.5-4B.mmproj-bf16.gguf"}
+
+
+def test_an_image_file_without_a_name_goes_with_the_only_model(models):
+    for name in ("q/Qwen-4B-Q4_K_M", "q/Qwen-4B-Q8_0", "mix/Qwen-4B", "mix/Gemma-4B"):
+        gguf(models / f"{name}.gguf", **MODEL)
+    for name in ("q/mmproj-F16", "q/mmproj-BF16", "mix/mmproj-F16"):
+        gguf(models / f"{name}.gguf", **IMAGE)
+    assert pairs(models) == {"mix/Gemma-4B.gguf": "", "mix/Qwen-4B.gguf": "",
+                             "q/Qwen-4B-Q4_K_M.gguf": "q/mmproj-BF16.gguf", "q/Qwen-4B-Q8_0.gguf": "q/mmproj-BF16.gguf"}
+
+
+def test_the_only_model_and_the_only_image_file_belong_together(models):
+    gguf(models / "a/My-Tune.gguf", **MODEL)
+    gguf(models / "a/mmproj-Base-Model.gguf", **IMAGE)
+    assert pairs(models) == {"a/My-Tune.gguf": "a/mmproj-Base-Model.gguf"}
+
+
+def test_older_files_without_a_type(models):
+    gguf(models / "a/m.gguf", **{k: v for k, v in MODEL.items() if k != "general.type"})
+    gguf(models / "a/mmproj.gguf", **{"general.architecture": "clip"})
+    s = run(models)
+    assert pairs(models) == {"a/m.gguf": "a/mmproj.gguf"} and s.unopened == 0
+
+
+def test_a_name_that_is_not_text_is_skipped(models):
+    gguf(models / "m.gguf", **MODEL)
+    for name in (b"caf\xe9.gguf", b"dir\xe9/n.gguf"):
+        path = Path(os.fsdecode(os.fsencode(models) + b"/" + name))
+        gguf(path, **MODEL)
+    s = run(models)
+    assert names(s) == ["m.gguf"] and s.unopened == 2
+
+
+def test_a_link_to_a_folder_inside_adds_nothing_twice(models):
+    gguf(models / "qwen/q4/m.gguf", **MODEL)
+    (models / "fav").symlink_to(models / "qwen")
+    (models / "best").symlink_to(models / "qwen/q4")
+    assert names(run(models)) == ["qwen/q4/m.gguf"]
+
+
+@pytest.mark.parametrize("template, how", [
+    ("{{ 'Reasoning: ' + reasoning_effort }}", Thinking(False, ("low", "medium", "high"))),
+    ("{% if reasoning_effort == 'none' %}{% endif %}{{ reasoning_effort }}", Thinking(False, ("none", "low", "medium", "high"))),
+    ("{% if reasoning_effort in ['low', 'medium'] %}{% elif reasoning_effort == 'high' %}", Thinking(False, ("low", "medium", "high"))),
+    ("{% set effort_map = {'low': 'low', 'high': 'max'} %}{{ reasoning_effort }}", Thinking(False, ("low", "high"))),
+    ("{% if reasoning_effort == 'high' %}{% endif %}{% if reasoning_effort not in ('xhigh', 'low') %}", Thinking(False, ("xhigh", "low"))),
+])
+def test_other_ways_to_name_the_levels(models, template, how):
+    gguf(models / "m.gguf", **MODEL | {"tokenizer.chat_template": template})
+    assert thinking(models / "m.gguf") == how

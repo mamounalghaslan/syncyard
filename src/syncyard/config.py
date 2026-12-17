@@ -219,6 +219,10 @@ class Store:
         except (OSError, ValueError) as e:
             return None, f"The file can't be read: {e}"
         problems = check(data)
+        try:
+            self._text(data).encode()
+        except UnicodeEncodeError:
+            problems.append("The file: Has a character that can't be saved")
         return (None, "\n".join(problems)) if problems else (data, None)
 
     def refresh(self) -> bool:
@@ -242,8 +246,10 @@ class Store:
             write_atomic(self._good, text)
 
     def _write(self, data: dict) -> None:
+        text = self._text(data)
+        text.encode()  # fails here, before a backup takes the place of an older one
         backup(self.path, self.state / "backups")
-        write_atomic(self.path, self._text(data))
+        write_atomic(self.path, text)
         self.data, self.error, self._seen = data, None, self._signature()
         self._remember()
 
