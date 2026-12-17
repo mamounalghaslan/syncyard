@@ -1,10 +1,14 @@
 import http.client
 import json
+import os
+import socket
+import subprocess
 
 import pytest
 from conftest import wait
 
 from syncyard import cli
+from syncyard.web import caller
 
 
 def ask(web, method, path, body=None, headers={}):
@@ -94,19 +98,67 @@ def test_every_action_is_reachable(web):
         assert r.status in (200, 400) and "unexpected" not in r.text
 
 
-def test_install_writes_the_unit(tmp_path, monkeypatch, capsys):
+def test_other_accounts_are_refused(web, monkeypatch):
+    me = os.getuid()
+    monkeypatch.setattr("os.getuid", lambda: me + 1)
+    for r in (ask(web, "GET", "/api/state"), ask(web, "GET", "/"), post(web, "/api/rescan", {})):
+        assert r.status == 403 and "account" in r.text
+    monkeypatch.setattr("os.getuid", lambda: me)
+    assert ask(web, "GET", "/api/state").status == 200
+
+
+def test_whose_connection(web):
+    with socket.create_connection(web.server_address) as mine:
+        assert caller(mine.getsockname(), web.server_address) == os.getuid()
+    assert caller(("127.0.0.1", 1), web.server_address) is None
+
+
+@pytest.fixture
+def service(tmp_path, monkeypatch):
+    """`syncyard install` with a systemctl that only takes notes."""
     calls = []
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
-    monkeypatch.setattr(cli, "_systemctl", lambda *a: calls.append(a))
-    monkeypatch.setattr("sys.argv", ["/some where/100%/syncyard", "install"])
-    cli.main()
-    unit = tmp_path / "systemd/user/syncyard.service"
-    assert 'ExecStart="/some where/100%%/syncyard"' in unit.read_text()
-    assert calls == [("daemon-reload",), ("enable", "syncyard.service"), ("restart", "syncyard.service")]
-    assert "http://127.0.0.1:9930" in capsys.readouterr().out
-    monkeypatch.setattr("sys.argv", ["syncyard", "uninstall"])
-    cli.main()
-    assert not unit.exists() and calls[3] == ("disable", "--now", "syncyard.service")
+    monkeypatch.setattr(cli, "_systemctl", lambda *a: calls.append(a[0]) or subprocess.CompletedProcess(a, 0, "", ""))
+    monkeypatch.setattr(cli, "listening", lambda port: False)
+    monkeypatch.setattr(cli, "ready", lambda port, path: True)
+
+    def run(*arguments):
+        monkeypatch.setattr("sys.argv", ["/some where/100%/syncyard", *arguments])
+        cli.main()
+    run.calls, run.unit = calls, tmp_path / "systemd/user/syncyard.service"
+    return run
+
+
+def test_install_writes_the_unit(service, capsys):
+    service("install")
+    assert 'ExecStart="/some where/100%%/syncyard"' in service.unit.read_text()
+    assert service.calls == ["daemon-reload", "stop", "enable", "restart"] and "http://127.0.0.1:9930" in capsys.readouterr().out
+    service("uninstall")
+    assert not service.unit.exists() and service.calls[4:] == ["disable", "daemon-reload"]
+
+
+def test_install_never_claims_too_much(service, monkeypatch, capsys):
+    with pytest.raises(SystemExit):
+        service("install", "--port", "9000")
+    assert "--port" in capsys.readouterr().err and not service.calls
+    monkeypatch.setattr(cli, "listening", lambda port: True)
+    with pytest.raises(SystemExit, match="9930 is already in use"):
+        service("install")
+    assert "restart" not in service.calls
+    monkeypatch.setattr(cli, "listening", lambda port: False)
+    monkeypatch.setattr(cli, "ready", lambda port, path: False)
+    monkeypatch.setattr(cli, "PATIENCE", 0.1)
+    with pytest.raises(SystemExit, match="journalctl --user -u syncyard"):
+        service("install")
+    monkeypatch.setattr(cli, "_systemctl", lambda *a: subprocess.CompletedProcess(a, 1, "", "no session bus"))
+    with pytest.raises(SystemExit, match="no session bus"):
+        service("install")
+
+
+def test_uninstall_without_an_install(service):
+    with pytest.raises(SystemExit, match="isn't installed"):
+        service("uninstall")
+    assert service.calls == []
 
 
 def test_port_in_use_is_explained(web, tmp_path, monkeypatch):

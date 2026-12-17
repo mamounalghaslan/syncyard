@@ -518,3 +518,28 @@ def test_another_copy_can_be_removed_alone(harnesses, web):
     answer(harnesses, "Remove")
     expect(copy).to_have_count(0)
     assert in_pi(web) == ["a", "b", "ghost"]
+
+
+def test_a_first_file_with_a_mistake_offers_no_restore(page, web):
+    (web.app.store.state / "last-good.json").unlink()
+    web.app.store.restorable = False
+    put(web.app.store.path, "{ nope")
+    expect(page.locator("#notice")).to_contain_text("line 1")
+    expect(button(page, "Restore last good file", "#notice")).to_have_count(0)
+
+
+def test_two_questions_at_once_are_both_answered(page):
+    answers = page.evaluate("""async () => {
+        const { ask } = await import("/app.js")
+        const first = ask("One", "", [["ok", "OK"]]), second = ask("Two", "", [["ok", "OK"]])
+        document.querySelector("#askButtons button").click()
+        return Promise.race([Promise.all([first, second]), new Promise(done => setTimeout(done, 3000))])
+    }""")
+    assert answers == ["stay", "ok"]
+
+
+def test_lost_default_is_shown_everywhere(page, web):
+    web.app.pi.file.parent.mkdir(exist_ok=True)
+    web.app.pi.file.write_text('{"providers": {"l": {"baseUrl": "http://127.0.0.1:1/v1", "models": []}}}')
+    web.app.pi.file.with_name("settings.json").write_text('{"defaultProvider": "l", "defaultModel": "a"}')
+    expect(page.locator("#notice")).to_contain_text("Pi's default model, a, isn't in its provider l any more")

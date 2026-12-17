@@ -4,27 +4,39 @@ import errno
 import os
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 from .app import App
 from .config import OWN_PORT, Store
-from .runner import Runner
+from .runner import Runner, listening, ready
 from .web import HOST, serve
 
 SERVICE = "syncyard.service"
+PATIENCE = 15  # seconds for the service to answer
 
 
 def _config_home() -> Path:
     return Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
 
 
-def _systemctl(*arguments: str) -> None:
-    subprocess.run(["systemctl", "--user", *arguments], check=True)
+def _systemctl(*arguments: str) -> subprocess.CompletedProcess:
+    return subprocess.run(["systemctl", "--user", *arguments], capture_output=True, text=True)
+
+
+def _must(*arguments: str) -> None:
+    done = _systemctl(*arguments)
+    if done.returncode:
+        sys.exit(f"systemctl --user {arguments[0]} didn't work: {done.stderr.strip()}")
+
+
+def _unit() -> Path:
+    return _config_home() / "systemd/user" / SERVICE
 
 
 def install() -> None:
     program = os.path.abspath(sys.argv[0]).replace("\\", "\\\\").replace('"', '\\"').replace("%", "%%").replace("$", "$$")
-    unit = _config_home() / "systemd/user" / SERVICE
+    unit = _unit()
     unit.parent.mkdir(parents=True, exist_ok=True)
     unit.write_text(f"""[Unit]
 Description=Syncyard: local models, runtimes and harnesses in agreement
@@ -32,20 +44,31 @@ Description=Syncyard: local models, runtimes and harnesses in agreement
 [Service]
 ExecStart="{program}"
 Restart=on-failure
+RestartSec=5
 
 [Install]
 WantedBy=default.target
 """)
-    _systemctl("daemon-reload")
-    _systemctl("enable", SERVICE)
-    _systemctl("restart", SERVICE)
+    _must("daemon-reload")
+    _systemctl("stop", SERVICE)  # an earlier one; a running model is a service of its own and goes on
+    if listening(OWN_PORT):
+        sys.exit(f"Port {OWN_PORT} is already in use, perhaps by Syncyard in a terminal. Stop it there, then run this again.")
+    _must("enable", SERVICE)
+    _must("restart", SERVICE)
+    end = time.monotonic() + PATIENCE
+    while not ready(OWN_PORT, "/"):
+        if time.monotonic() > end:
+            sys.exit("Syncyard was installed, but it doesn't answer. To see why: journalctl --user -u syncyard")
+        time.sleep(0.1)
     print(f"Syncyard is running at http://{HOST}:{OWN_PORT} and starts when you log in. It loads no model by itself.")
 
 
 def uninstall() -> None:
-    _systemctl("disable", "--now", SERVICE)
-    (_config_home() / "systemd/user" / SERVICE).unlink(missing_ok=True)
-    _systemctl("daemon-reload")
+    if not _unit().exists():
+        sys.exit("Syncyard isn't installed as a service.")
+    _must("disable", "--now", SERVICE)
+    _unit().unlink()
+    _must("daemon-reload")
     print("Syncyard no longer starts when you log in. A running model keeps running, and your setup file is still there.")
 
 
@@ -58,6 +81,8 @@ def main() -> None:
     parser.add_argument("--state", type=Path, default=Path.home() / ".local/state/syncyard", help="where backups go")
     parser.add_argument("--unit", default="syncyard-model.service", help="the name of the service a model runs as")
     options = parser.parse_args()
+    if options.action != "run" and (given := [f"--{k}" for k, v in vars(options).items() if k != "action" and v != parser.get_default(k)]):
+        parser.error(f"{', '.join(given)} can't be used with {options.action}")
     if options.action == "install":
         return install()
     if options.action == "uninstall":

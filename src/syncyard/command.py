@@ -48,11 +48,19 @@ def _flags(runtime: dict) -> set[str]:
     return {item for item in items if item.startswith("-")}
 
 
+def finite(value: object) -> bool:
+    """Whether it is a number that can be counted with."""
+    try:
+        return not isinstance(value, bool) and isinstance(value, int | float) and math.isfinite(value)
+    except OverflowError:
+        return False
+
+
 def _problem(setting: dict, value, companions: dict) -> str:
     if value is None or value == "":
         return ""
     if setting["type"] == "number":
-        if isinstance(value, bool) or not isinstance(value, int | float) or not math.isfinite(value):
+        if not finite(value):
             return "Must be a number"
         if setting.get("whole") and value != int(value):
             return "Must be a whole number"
@@ -65,7 +73,7 @@ def _problem(setting: dict, value, companions: dict) -> str:
     if setting["type"] == "choice":
         if not isinstance(value, str) or value not in setting["choices"]:
             return "Must be one of: " + ", ".join(setting["choices"])
-        if "{mmproj}" in _arguments(setting, value) and not companions.get("mmproj"):
+        if any("{mmproj}" in item for item in _arguments(setting, value)) and not companions.get("mmproj"):
             return "This model has no image file"
         return ""
     return "" if isinstance(value, str) else "Must be text"

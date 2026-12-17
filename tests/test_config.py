@@ -194,3 +194,36 @@ def test_text_that_cannot_be_written_costs_no_backup(store):
     put(store.path, json.dumps(store.data | {"modelDirectory": "/caf\udce9"}))
     store.refresh()
     assert "can't be saved" in store.error
+
+
+@pytest.mark.parametrize("path, good", [("", True), ("/m", True), ("~/m", True), ("m", False), ("./m", False)])
+def test_model_directory_is_a_full_path(config, path, good):
+    assert (check(config | {"modelDirectory": path}) == []) is good
+
+
+@pytest.mark.parametrize("text", ["1" + "0" * 400, "Infinity", "NaN"])
+def test_numbers_beyond_reason(config, text):
+    setting = config["runtimes"]["fake"]["settings"]["context"]
+    for change in (lambda v: setting.update(max=v), lambda v: config["models"]["a"]["versions"][0]["settings"].update(context=v)):
+        before = json.dumps(config)
+        change(json.loads(text))
+        assert check(config)
+        setting.clear(), setting.update(json.loads(before)["runtimes"]["fake"]["settings"]["context"])
+
+
+def test_restoring_needs_a_good_file(tmp_path):
+    path = tmp_path / "c.json"
+    path.write_text("{ nope")
+    store = Store(path, tmp_path / "state")
+    assert store.error and not store.restorable
+    with pytest.raises(Broken):
+        store.restore()
+    assert path.read_text() == "{ nope"
+    put(path, json.dumps(default()))
+    store.refresh()
+    put(path, "{ again")
+    store.refresh()
+    assert store.restorable
+    store.restore()
+    assert json.loads(path.read_text()) == default()
+    assert Store(path, tmp_path / "state").restorable

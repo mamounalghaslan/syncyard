@@ -7,7 +7,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
-from .command import errors, shipped
+from .command import errors, finite, home, shipped
 from .files import backup, write_atomic
 
 OWN_PORT = 9930
@@ -42,7 +42,7 @@ def _setting_problems(at: str, setting: object) -> Iterator[str]:
     if setting.get("group", "loading") not in ("loading", "answers"):
         yield f"{at}.group: Must be loading or answers"
     for bound in ("min", "max"):
-        if bound in setting and (isinstance(setting[bound], bool) or not isinstance(setting[bound], int | float)):
+        if bound in setting and not finite(setting[bound]):
             yield f"{at}.{bound}: Must be a number"
             return
     if not (setting["type"] == "choice" and own_arguments) and not _texts(setting.get("arguments")):
@@ -155,6 +155,8 @@ def check(data: object) -> list[str]:
         found.append("schemaVersion: Must be 1")
     if not isinstance(data.get("modelDirectory"), str):
         found.append("modelDirectory: Must be a path")
+    elif data["modelDirectory"] and not Path(home(data["modelDirectory"])).is_absolute():
+        found.append("modelDirectory: Must be a full path, starting with / or ~/")
     for part in ("runtimes", "models", "harnesses"):
         if not isinstance(data.get(part), dict):
             found.append(f"{part}: Must be an object")
@@ -187,6 +189,7 @@ class Store:
         self._lock = threading.RLock()
         self._seen: tuple | None = None
         self.error: str | None = None
+        self.restorable = False  # whether there has been a setup that worked
         if not path.exists() and not path.is_symlink() and not self._good.exists():
             write_atomic(path, self._text(default()))
         self.data = self._last_good()
@@ -200,7 +203,8 @@ class Store:
     def _last_good(self) -> dict:
         try:
             data = json.loads(self._good.read_text("utf-8"))
-            return data if not check(data) else default()
+            self.restorable = not check(data)
+            return data if self.restorable else default()
         except (OSError, ValueError):
             return default()
 
@@ -244,6 +248,7 @@ class Store:
         text = self._text(self.data)
         if not self._good.exists() or self._good.read_text("utf-8") != text:
             write_atomic(self._good, text)
+        self.restorable = True
 
     def _write(self, data: dict) -> None:
         text = self._text(data)
@@ -269,4 +274,6 @@ class Store:
 
     def restore(self) -> None:
         with self._lock:
+            if not self.restorable:
+                raise Broken("There is no earlier setup that worked.")
             self._write(self.data)

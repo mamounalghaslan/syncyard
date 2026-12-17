@@ -3,6 +3,7 @@ import os
 import subprocess
 import sys
 import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -659,3 +660,21 @@ def test_removing_the_tuned_copy_then_the_leftover(app):
     app.harness_remove("a", "old")
     app.harness_put("a")
     assert in_pi(app, "a")["name"] == "tuned"
+
+
+def test_revision_notices_an_installed_program_and_a_restart(app, tmp_path):
+    program = tmp_path / "srv"
+    edit(app, lambda d: d["runtimes"]["fake"]["command"].__setitem__(0, str(program)))
+    revision = app.state()["revision"]
+    program.write_text("")
+    program.chmod(0o755)
+    assert app.state()["revision"] > revision
+    later = app.state()["revision"]
+    time.sleep(0.01)
+    assert again(app).state()["revision"] > later
+
+
+def test_relative_model_directory(app, tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    with pytest.raises(Refused, match="full path"):
+        app.set_model_directory("models")

@@ -1,5 +1,8 @@
 """Serves the page and its API, to this PC's own browser only."""
 import json
+import os
+import socket
+import struct
 import sys
 import threading
 import traceback
@@ -36,6 +39,21 @@ ACTIONS = {
 }
 
 
+def caller(client: tuple[str, int], server: tuple[str, int]) -> int | None:
+    """The ID of the user account at the other end of a connection on this PC."""
+    ends = [f"{struct.unpack('=I', socket.inet_aton(address))[0]:08X}:{port:04X}" for address, port in (client, server)]
+    for table in ("/proc/net/tcp", "/proc/net/tcp6"):  # the second one for programs that use IPv6 sockets for both
+        try:
+            with open(table) as lines:
+                for line in lines:
+                    fields = line.split()
+                    if fields[1].endswith(ends[0]) and fields[2].endswith(ends[1]):
+                        return int(fields[7])
+        except (OSError, LookupError, ValueError):
+            pass
+    return None
+
+
 class Server(ThreadingHTTPServer):
     daemon_threads = True
     app: App
@@ -54,6 +72,14 @@ class Handler(BaseHTTPRequestHandler):
     server: Server
     protocol_version = "HTTP/1.1"
     timeout = 60
+    _ours: bool | None = None
+
+    def _stranger(self) -> bool:
+        """Any account on this PC can connect here, but only our own may. Not even root: a connection that its owner
+        has already closed counts as root's."""
+        if self._ours is None:
+            self._ours = caller(self.client_address, self.server.server_address) == os.getuid()
+        return not self._ours
 
     def _foreign(self) -> bool:
         """Other websites can make the browser send requests here, so only this page's own are answered."""
@@ -79,6 +105,8 @@ class Handler(BaseHTTPRequestHandler):
         self._json({"error": message}, status)
 
     def do_GET(self) -> None:
+        if self._stranger():
+            return self._refuse(403, "Only the account that runs Syncyard can use it.")
         if self._foreign():
             return self._refuse(403, "Only the Syncyard page on this PC can use this address.")
         path = self.path.split("?")[0]
@@ -91,6 +119,8 @@ class Handler(BaseHTTPRequestHandler):
         self._refuse(404, "There is nothing here.")
 
     def do_POST(self) -> None:
+        if self._stranger():
+            return self._refuse(403, "Only the account that runs Syncyard can use it.")
         if self._foreign() or not self.headers.get("X-Syncyard"):
             return self._refuse(403, "Only the Syncyard page on this PC can use this address.")
         if self.path not in ACTIONS:

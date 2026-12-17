@@ -34,13 +34,16 @@ export const difference = d => `${d.field}: ${[d.from, d.to].map(v => d.field ==
 
 // ---- Questions
 
-// buttons: [answer, label, class, disabled]. Escape answers "stay".
+let asked // answers the question that is open
+
+// buttons: [answer, label, class, disabled]. Escape answers "stay", and so does another question that takes its place.
 export function ask(title, text, buttons, input) {
   const d = $("ask")
+  asked?.("stay")
   $("askTitle").textContent = title; $("askText").textContent = text
   $("askInput").hidden = input === undefined; $("askInput").value = input ?? ""
   return new Promise(done => {
-    const finish = a => { d.close(); done(a) }
+    const finish = asked = a => { asked = undefined; d.close(); done(a) }
     $("askButtons").replaceChildren(...buttons.map(([a, label, cls, off]) => {
       const b = el("button", label, cls)
       b.disabled = !!off
@@ -48,7 +51,6 @@ export function ask(title, text, buttons, input) {
       return b
     }))
     d.oncancel = e => { e.preventDefault(); finish("stay") }
-    if (d.open) d.close()
     d.showModal()
   })
 }
@@ -119,10 +121,11 @@ function drawNotice(offline) {
   let text = ""
   if (offline) text = offline
   else if (state.configError) {
-    text = `The setup file has a mistake, so Syncyard uses the last one that worked and saves nothing.\n${state.configError}`
+    text = (state.canRestore ? "The setup file has a mistake, so Syncyard uses the last one that worked and saves nothing."
+      : "The setup file has a mistake. Once it is fixed, Syncyard goes on by itself.") + "\n" + state.configError
     const b = el("button", "Restore last good file")
     b.onclick = async () => await ask("Restore the last good file?", RESTORE, [["ok", "Restore", "primary"], ["stay", "Cancel"]]) === "ok" && act(() => api("config/restore", {}))
-    buttons.push(b)
+    if (state.canRestore) buttons.push(b)
   } else if (data?.directoryError) {
     text = data.directoryError
     const b = el("button", "Choose another")

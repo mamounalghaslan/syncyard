@@ -43,6 +43,11 @@ def test_images_need_an_image_file(config):
     assert errors(config, "a", "fake", {"images": "on"}, []) == {"images": "This model has no image file"}
 
 
+def test_image_file_inside_an_argument(config):
+    config["runtimes"]["fake"]["settings"]["images"]["choices"]["on"] = ["--eye={mmproj}"]
+    assert errors(config, "a", "fake", {"images": "on"}, []) == {"images": "This model has no image file"}
+
+
 @pytest.mark.parametrize("extra", [["--port", "1"], ["--port=1"]])
 def test_extra_cannot_repeat_the_app(config, extra):
     assert errors(config, "a", "fake", {}, extra) == {"extraArguments": "--port is already set by the app"}

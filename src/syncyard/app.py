@@ -35,7 +35,7 @@ class App:
         self._scan = scanner.Scan([], 0, 0, None)
         self._gpu: tuple[float, tuple[int, int] | None] = (-GPU_EVERY, None)
         self._version_texts: dict[tuple, str] = {}
-        self._revision, self._shown = 0, None
+        self._revision, self._shown = time.time_ns() // 1_000_000, None  # higher than before a restart, so the page notices
         self._revision_lock = threading.Lock()
 
     # ---- Looking things up
@@ -200,7 +200,7 @@ class App:
         shown["page"] = data["runtimes"].get(shown["runtime"], {}).get("page", "/")
         gpu = self._gpu_memory()
         return shown | {"gpu": {"used": gpu[0], "total": gpu[1]} if gpu else None, "notice": self._notice,
-                        "configError": self.store.error, "revision": self._current_revision()}
+                        "configError": self.store.error, "canRestore": self.store.restorable, "revision": self._current_revision()}
 
     def _gpu_memory(self) -> tuple[int, int] | None:
         if time.monotonic() - self._gpu[0] >= GPU_EVERY:
@@ -216,7 +216,8 @@ class App:
                 return None
         file = self.pi.file
         with self._revision_lock:
-            shown = (id(self.store.data), self.store.error, id(self._scan), stamp(file), stamp(file.with_name("settings.json")))
+            programs = [find_program(home(r["command"][0])) for r in self.store.data["runtimes"].values()]
+            shown = (programs, id(self.store.data), self.store.error, id(self._scan), stamp(file), stamp(file.with_name("settings.json")))
             if shown != self._shown:
                 # Keep what was compared, so its id can't be given to something new
                 self._shown, self._kept = shown, (self.store.data, self._scan)
@@ -426,6 +427,8 @@ class App:
         self.rescan()
 
     def set_model_directory(self, path: str) -> None:
+        if path.strip() and not Path(home(path.strip())).is_absolute():
+            raise Refused("Write the full path, starting with / or ~/.")
         if not path.strip() or not Path(home(path.strip())).is_dir():
             raise Refused(f"{path.strip() or 'That'} isn't a directory on this PC.")
         with self._edit() as data:
