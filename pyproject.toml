@@ -3,6 +3,7 @@ name = "syncyard"
 version = "0.1.0"
 description = "Keeps your local models, the runtimes that run them and the harnesses that use them in agreement"
 readme = "README.md"
+authors = [{ name = "Mamoun Alghaslan" }]
 license = "MIT"
 license-files = ["LICENSE"]
 requires-python = ">=3.12"
