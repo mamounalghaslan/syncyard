@@ -220,6 +220,7 @@ def test_levels_for_a_provider_that_names_them_itself(pi):
     pi.put(W(name="new", port=7777, thinking=True, how=Thinking(True, ("low", "high")), options={"compat": {"thinkingFormat": "openai"}}))
     entry = load(pi)["providers"]["syncyard-fake"]["models"][0]
     assert entry["thinkingLevelMap"]["low"] == "low" and "compat" not in entry
+    assert entry["thinkingLevelMap"]["off"] == "none"  # or Pi sends nothing, and thinking stays on
 
 
 def test_no_levels_for_a_model_without_thinking(pi):

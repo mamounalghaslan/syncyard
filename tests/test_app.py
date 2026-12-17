@@ -518,7 +518,7 @@ def test_pi_is_told_the_levels_of_the_model_file(app):
     edit(app, lambda d: d["models"]["a"].update(file="t.gguf", thinking=True))
     app.harness_put("a")
     provider = next(iter(json.loads(Path(app.store.data["harnesses"]["pi"]["file"]).read_text())["providers"].values()))
-    assert provider["models"][0]["thinkingLevelMap"] == {"minimal": None, "low": "low", "medium": None, "high": "high"}
+    assert provider["models"][0]["thinkingLevelMap"] == {"off": "none", "minimal": None, "low": "low", "medium": None, "high": "high"}
 
 
 def test_a_model_comes_back_to_pi_as_it_was(app):
@@ -528,3 +528,61 @@ def test_a_model_comes_back_to_pi_as_it_was(app):
     app.harness_remove("a", entry(app, "a")["provider"])
     app.harness_put("a")
     assert '"name": "Mine"' in file.read_text()
+
+
+OPENAI = {"compat": {"thinkingFormat": "openai", "supportsReasoningEffort": True}}
+
+
+def thinker(app, efforts: str = '["max", "high", "low", "none"]') -> None:
+    """Model a thinks, and only its server knows how."""
+    def change(d):
+        d["runtimes"]["fake"]["pi"] = OPENAI
+        d["models"]["a"]["thinking"] = True
+        d["models"]["a"]["versions"][0]["extraArguments"] = ["--efforts", efforts]
+    edit(app, change)
+
+
+def in_pi(app, name: str) -> dict:
+    return next(m for p in json.loads(app.pi.file.read_text())["providers"].values() for m in p["models"] if m["id"] == name)
+
+
+LEVELS = {"off": "none", "minimal": None, "low": "low", "medium": None, "high": "high", "max": "max"}
+
+
+def test_levels_come_from_the_server_once_it_runs(app):
+    thinker(app)
+    app.harness_put("a")
+    assert "thinkingLevelMap" not in in_pi(app, "a")
+    app.start("a", "First")
+    settle(app)
+    assert in_pi(app, "a")["thinkingLevelMap"] == LEVELS
+
+
+def test_levels_when_the_running_model_is_added(app):
+    thinker(app)
+    app.start("a", "First")
+    settle(app)
+    app.harness_put("a")
+    app.harness_put("b")
+    assert in_pi(app, "a")["thinkingLevelMap"] == LEVELS and "thinkingLevelMap" not in in_pi(app, "b")
+
+
+@pytest.mark.parametrize("own", [{"thinkingLevelMap": {"low": "low"}}, {"compat": {"x": 1}}, {"reasoning": False}])
+def test_levels_set_by_hand_are_kept(app, own):
+    thinker(app)
+    app.harness_put("a")
+    data = json.loads(app.pi.file.read_text())
+    data["providers"]["syncyard-fake"]["models"][0] |= own
+    app.pi.file.write_text(json.dumps(data))
+    before = in_pi(app, "a")
+    app.start("a", "First")
+    settle(app)
+    assert in_pi(app, "a") == before
+
+
+def test_a_server_that_only_turns_thinking_on_and_off(app):
+    thinker(app, '["none"]')
+    app.harness_put("a")
+    app.start("a", "First")
+    settle(app)
+    assert in_pi(app, "a")["thinkingLevelMap"] == {"off": "none", "minimal": None, "low": None, "medium": None, "high": "high"}

@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .command import Command
+from .scan import EFFORT_NAMES
 
 LOCAL = "127.0.0.1"
 
@@ -117,6 +118,16 @@ def served_name(port: int) -> str | None:
     try:
         return str(json.loads(answer[1])["data"][0]["id"])
     except (TypeError, ValueError, LookupError):
+        return None
+
+
+def served_efforts(port: int, name: str) -> tuple[str, ...] | None:
+    """The thinking efforts this model takes, if its server lists them the way OpenRouter does."""
+    answer = _get(port, "/v1/models")
+    try:
+        row = next(row for row in json.loads(answer[1])["data"] if row["id"] == name)
+        return tuple(e for e in row["reasoning"]["supported_efforts"] if e in EFFORT_NAMES) or None
+    except (TypeError, ValueError, LookupError, StopIteration):
         return None
 
 

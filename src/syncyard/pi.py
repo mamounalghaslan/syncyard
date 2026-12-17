@@ -65,12 +65,15 @@ def _thinking(how: Thinking, provider: dict) -> dict:
     """The part of an entry that makes Pi offer only the thinking levels that work."""
     levels = {level: level if level in how.efforts else None for level in ("minimal", "low", "medium", "high")}
     levels |= {level: level for level in ("xhigh", "max") if level in how.efforts}
-    if not how.efforts:
+    if not any(levels.values()):
         levels["high"] = "high"  # on or off is all there is
+    compat = provider.get("compat")
+    style = compat.get("thinkingFormat", "openai") if isinstance(compat, dict) else "openai"
     if not how.switch:
         levels = {"off": next((word for word in ("none", "off") if word in how.efforts), None)} | levels
-    compat = provider.get("compat")
-    if not how.efforts or not isinstance(compat, dict) or compat.get("thinkingFormat") != "qwen-chat-template":
+    elif style == "openai":
+        levels = {"off": "none"} | levels  # otherwise Pi sends nothing, and the model goes on thinking
+    if not how.efforts or style != "qwen-chat-template":
         return {"thinkingLevelMap": levels}
     # That format can only turn thinking on and off, so this model also needs its effort sent
     values = {"enable_thinking": {"$var": "thinking.enabled"}, "preserve_thinking": True} if how.switch else {}
@@ -168,7 +171,7 @@ class Pi:
             if known:
                 providers[known.provider]["models"].remove(entry)
             providers[target].setdefault("models", []).append(entry)
-        if not known and wanted.how and entry.get("reasoning") and "thinkingLevelMap" not in entry and "compat" not in entry:
+        if wanted.how and entry.get("reasoning") and "thinkingLevelMap" not in entry and "compat" not in entry:
             entry |= _thinking(wanted.how, providers[target])
         entry["contextWindow"] = wanted.context
         if _images(entry) != wanted.images:

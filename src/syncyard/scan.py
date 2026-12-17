@@ -14,7 +14,8 @@ SETTLED = 10  # seconds without a change before a file counts as complete
 PART = re.compile(r"-(\d{5})-of-(\d{5})$")
 # Where a chat template lists the efforts it takes: `effort not in ('high', 'low')`, or `effort_map = {"high": 0.9, ...}`
 EFFORTS = re.compile(r"effort\w*\s+(?:not\s+)?in\s*[\[(]([^\])]*)[\])]|effort\w*\s*=\s*\{([^}]*)\}")
-EFFORT = re.compile(r"""["'](none|off|minimal|low|medium|high|xhigh|max)["']""")
+EFFORT_NAMES = ("none", "off", "minimal", "low", "medium", "high", "xhigh", "max")
+EFFORT = re.compile(f"[\"']({'|'.join(EFFORT_NAMES)})[\"']")
 
 
 @dataclass(frozen=True)

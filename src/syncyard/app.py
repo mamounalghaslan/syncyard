@@ -13,7 +13,7 @@ from . import scan as scanner
 from .command import CommandError, build, errors, home
 from .config import Broken, Store
 from .pi import Entry, HarnessError, Pi, Wanted, chosen
-from .runner import Runner, RunnerError, Unit, find_program, gpu_memory, listening, ready, served_name
+from .runner import Runner, RunnerError, Unit, find_program, gpu_memory, listening, ready, served_efforts, served_name
 
 GPU_EVERY = 2  # seconds between looks at the GPU
 
@@ -151,7 +151,7 @@ class App:
                 same = self._digest(data, unit.model, version) == unit.digest
                 if same and unit.model in data["harnesses"].get("pi", {}).get("models", []):
                     try:
-                        self.pi.put(self._wanted(data, unit.model))
+                        self.pi.put(self._wanted(data, unit.model, unit))
                     except HarnessError as e:
                         self._notice = f"The model runs, but Pi wasn't updated. {e}"
         except (Refused, Broken, OSError) as e:
@@ -326,10 +326,14 @@ class App:
             context = scanner.own_context(self._path(data, model)) or described["settings"].get("context", {}).get("default") or 32768
         return {"port": described["port"], "context": int(context), "images": version["settings"].get("images", "off") not in ("off", "")}
 
-    def _wanted(self, data: dict, model: str) -> Wanted:
+    def _wanted(self, data: dict, model: str, running: Unit | None = None) -> Wanted:
         version, entry = self._told_version(data, model), data["models"][model]
+        how = scanner.thinking(self._path(data, model))
+        if not how and running and (running.state, running.model, running.runtime) == ("on", model, version["runtime"]) and self._is_ready(running):
+            efforts = served_efforts(running.port, model)  # the file doesn't say, but its server may
+            how = scanner.Thinking(False, efforts) if efforts else None
         return Wanted(name=model, title=entry.get("title") or model, runtime=version["runtime"], thinking=entry.get("thinking", False),
-                      how=scanner.thinking(self._path(data, model)), options=data["runtimes"][version["runtime"]].get("pi", {}), **self._told(data, model, version))
+                      how=how, options=data["runtimes"][version["runtime"]].get("pi", {}), **self._told(data, model, version))
 
     def _chosen(self, data: dict, entries: list[Entry], model: str) -> Entry | None:
         return chosen(entries, model, data["runtimes"][self._told_version(data, model)["runtime"]]["port"])
@@ -355,7 +359,7 @@ class App:
     def harness_put(self, model: str) -> None:
         with self._edit() as data:
             self._model(model, data)
-            self.pi.put(self._wanted(data, model))
+            self.pi.put(self._wanted(data, model, self.runner.status()))
             models = data["harnesses"].setdefault("pi", {"file": "~/.pi/agent/models.json", "models": []})["models"]
             if model not in models:
                 models.append(model)

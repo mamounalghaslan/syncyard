@@ -7,7 +7,7 @@ import pytest
 from conftest import FAKE_SERVER, free_port, wait
 
 from syncyard.command import build
-from syncyard.runner import Runner, RunnerError, gpu_memory, listening, ready, served_name
+from syncyard.runner import Runner, RunnerError, gpu_memory, listening, ready, served_efforts, served_name
 
 
 @pytest.fixture
@@ -106,3 +106,17 @@ def test_gpu_memory(monkeypatch, tmp_path):
     assert gpu_memory() is None
     monkeypatch.setenv("PATH", str(tmp_path / "none"))
     assert gpu_memory() is None
+
+
+@pytest.mark.parametrize("told, efforts", [
+    ('["max", "high", "low", "none"]', ("max", "high", "low", "none")), ('["none"]', ("none",)), ("[]", None), ("3", None),
+    ('["loud", 4, "low"]', ("low",)), (None, None)])
+def test_efforts_the_server_names(runner, config, told, efforts):
+    c = build(config, "a", "fake", {}, ["--efforts", told] if told else [])
+    runner.start(c, "a", "First", "fake")
+    wait(lambda: ready(c.port, c.ready))
+    assert served_efforts(c.port, "a") == efforts and served_efforts(c.port, "other") is None
+
+
+def test_efforts_without_a_server(config):
+    assert served_efforts(config["runtimes"]["fake"]["port"], "a") is None

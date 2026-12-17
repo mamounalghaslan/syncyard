@@ -12,6 +12,7 @@ parser.add_argument("--port", type=int)
 parser.add_argument("--context")
 parser.add_argument("--delay", type=float, default=0)
 parser.add_argument("--fail", type=int)
+parser.add_argument("--efforts")
 options = parser.parse_args()
 print("file:", options.file[0], flush=True)
 if options.fail is not None:
@@ -24,7 +25,10 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         loaded = time.monotonic() - start >= options.delay
         status = 503 if self.path == "/health" and not loaded else 200
-        body = json.dumps({"data": [{"id": options.name}]}).encode()
+        about = {"id": options.name}
+        if options.efforts is not None:
+            about["reasoning"] = {"supported_efforts": json.loads(options.efforts)}
+        body = json.dumps({"data": [about]}).encode()
         self.send_response(status)
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
