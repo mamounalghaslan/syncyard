@@ -3,12 +3,15 @@ import json
 import os
 import socket
 import subprocess
+import threading
 
 import pytest
 from conftest import wait
 
 from syncyard import cli
-from syncyard.web import caller
+from syncyard.app import App
+from syncyard.runner import Runner
+from syncyard.web import caller, serve
 
 
 def ask(web, method, path, body=None, headers={}):
@@ -121,6 +124,19 @@ def test_whose_connection(web):
     assert caller(("127.0.0.1", 1), web.server_address) is None
 
 
+def test_without_the_page(store):
+    server = serve(App(store, Runner(f"syncyard-test-{os.getpid()}.service"), page=False), 0)
+    threading.Thread(target=server.serve_forever, args=(0.05,), daemon=True).start()
+    try:
+        assert [ask(server, "GET", path).status for path in ("/", "/index.html", "/app.js")] == [404, 404, 404]
+        state = ask(server, "GET", "/api/state")
+        assert state.status == 200 and json.loads(state.text)["frontend"] is False
+        assert post(server, "/api/rescan", {}).status == 200
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
 @pytest.fixture
 def service(tmp_path, monkeypatch):
     """`syncyard install` with a systemctl that only takes notes."""
@@ -161,6 +177,17 @@ def test_install_never_claims_too_much(service, monkeypatch, capsys):
     monkeypatch.setattr(cli, "_systemctl", lambda *a: subprocess.CompletedProcess(a, 1, "", "no session bus"))
     with pytest.raises(SystemExit, match="no session bus"):
         service("install")
+
+
+def test_install_can_leave_the_page_out(service, monkeypatch, capsys):
+    monkeypatch.setattr(cli, "ready", lambda port, path: path == "/api/state")  # all that answers without the page
+    monkeypatch.setattr(cli, "PATIENCE", 0.1)
+    service("install", "--no-page")
+    start = next(line for line in service.unit.read_text().splitlines() if line.startswith("ExecStart="))
+    assert start.endswith(" --no-page")
+    with pytest.raises(SystemExit):
+        service("install", "--port", "1")
+    assert "--port" in capsys.readouterr().err
 
 
 def test_uninstall_without_an_install(service):

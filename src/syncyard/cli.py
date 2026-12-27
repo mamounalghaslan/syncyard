@@ -34,7 +34,7 @@ def _unit() -> Path:
     return _config_home() / "systemd/user" / SERVICE
 
 
-def install() -> None:
+def install(page: bool = True) -> None:
     program = os.path.abspath(sys.argv[0]).replace("\\", "\\\\").replace('"', '\\"').replace("%", "%%").replace("$", "$$")
     unit = _unit()
     unit.parent.mkdir(parents=True, exist_ok=True)
@@ -42,7 +42,7 @@ def install() -> None:
 Description=Syncyard: local models, runtimes and harnesses in agreement
 
 [Service]
-ExecStart="{program}"
+ExecStart="{program}"{"" if page else " --no-page"}
 Restart=on-failure
 RestartSec=5
 
@@ -56,7 +56,7 @@ WantedBy=default.target
     _must("enable", SERVICE)
     _must("restart", SERVICE)
     end = time.monotonic() + PATIENCE
-    while not ready(OWN_PORT, "/"):
+    while not ready(OWN_PORT, "/" if page else "/api/state"):
         if time.monotonic() > end:
             sys.exit("Syncyard was installed, but it doesn't answer. To see why: journalctl --user -u syncyard")
         time.sleep(0.1)
@@ -80,14 +80,16 @@ def main() -> None:
     parser.add_argument("--config", type=Path, default=_config_home() / "syncyard/syncyard.json", help="the setup file")
     parser.add_argument("--state", type=Path, default=Path.home() / ".local/state/syncyard", help="where backups go")
     parser.add_argument("--unit", default="syncyard-model.service", help="the name of the service a model runs as")
+    parser.add_argument("--no-page", action="store_true", help="don't serve the page; the /api addresses still work")
     options = parser.parse_args()
-    if options.action != "run" and (given := [f"--{k}" for k, v in vars(options).items() if k != "action" and v != parser.get_default(k)]):
+    takes = {"action", "no_page"} if options.action == "install" else {"action"}
+    if options.action != "run" and (given := [f"--{k.replace('_', '-')}" for k, v in vars(options).items() if k not in takes and v != parser.get_default(k)]):
         parser.error(f"{', '.join(given)} can't be used with {options.action}")
     if options.action == "install":
-        return install()
+        return install(page=not options.no_page)
     if options.action == "uninstall":
         return uninstall()
-    app = App(Store(options.config, options.state), Runner(options.unit))
+    app = App(Store(options.config, options.state), Runner(options.unit), page=not options.no_page)
     try:
         server = serve(app, options.port)
     except OSError as e:

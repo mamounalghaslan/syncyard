@@ -66,6 +66,15 @@ def test_start_updates_current_and_pi(app):
     assert app.store.data["models"]["a"]["current"] == "Big" and pi(app)["a"].context == 4096
 
 
+def test_state_tells_the_context(app):
+    assert (app.state()["context"], app.state()["frontend"]) == (0, True)
+    app.start("a", "First")
+    s = settle(app)
+    assert (s["context"], s["frontend"]) == (2048, True)
+    app.stop()
+    assert app.state()["context"] == 0
+
+
 def test_start_never_adds_to_pi(app):
     app.start("a", "First")
     settle(app)

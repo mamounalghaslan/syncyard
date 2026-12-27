@@ -179,7 +179,7 @@ def serve(app: App, port: int) -> Server:
     server = Server((HOST, port), Handler)
     server.app = app
     server.files = {f"/{f.name}": (TYPES[f.name[f.name.rindex("."):]], f.read_bytes())
-                    for f in resources.files("syncyard").joinpath("web").iterdir() if f.name.endswith(tuple(TYPES))}
+                    for f in resources.files("syncyard").joinpath("web").iterdir() if app.page and f.name.endswith(tuple(TYPES))}
     if "/index.html" in server.files:
         server.files["/"] = server.files["/index.html"]
     threading.Thread(target=_tick, args=(server,), daemon=True).start()

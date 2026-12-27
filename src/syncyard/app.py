@@ -26,8 +26,9 @@ class Refused(RuntimeError):
 
 
 class App:
-    def __init__(self, store: Store, runner: Runner):
+    def __init__(self, store: Store, runner: Runner, page: bool = True):
         self.store, self.runner = store, runner
+        self.page = page  # whether Syncyard serves its own page
         self._starting = threading.Lock()  # held while a start is being handled, so a second one is refused
         self._turn = threading.Lock()  # held while looking at the running model or changing it
         self._run: Unit | None = None  # the run being followed
@@ -208,7 +209,7 @@ class App:
     def state(self) -> dict:
         data, unit = self.store.data, self.runner.status()
         shown = {"state": "off", "model": "", "title": "", "version": "", "runtime": "", "port": 0, "page": "/", "since": 0,
-                 "older": False, "canRestart": False, "log": []}
+                 "older": False, "canRestart": False, "log": [], "context": 0, "frontend": self.page}
         run = unit if unit.state != "off" else self._exited
         if run:
             version = self._running_version(run, data)
@@ -216,6 +217,8 @@ class App:
                       "version": version["name"] if version else run.version, "port": run.port, "since": run.since}
         if unit.state == "on":
             older = not version or self._digest(data, run.model, version) != run.digest
+            if version and "context" not in (told := self._told(data, run.model, version))["guessed"]:
+                shown["context"] = told["context"]
             shown |= {"state": "running" if self._is_ready(unit) else "loading", "older": older, "canRestart": older and bool(version)}
         elif run:
             shown |= {"state": "failed", "log": self.runner.log(run.invocation), "canRestart": bool(version)}
