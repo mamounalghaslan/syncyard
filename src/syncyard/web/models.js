@@ -1,5 +1,5 @@
 // The open card of the Models page: the settings of one model, its versions, and what a harness knows about it.
-import { $, act, api, askText, data, difference, el, focusOn, keepFocus, leave, quote, refresh, register, runtimeClass, size, state } from "./app.js"
+import { $, act, api, askText, data, difference, el, focusOn, keepFocus, leave, quote, refresh, register, runtimeClass, setPage, size, state } from "./app.js"
 import { cardOf, drawCards, gone, isOn, pressed, runtimesOf } from "./cards.js"
 
 const EXTRA = "extraArguments"
@@ -90,7 +90,7 @@ async function check() {
 export function openModel(n, rt, v) {
   const m = data.models.find(x => x.name === n), other = n !== name
   name = n
-  version = v ?? (m.versions.find(x => x.name === m.current && (!rt || x.runtime === rt)) ?? m.versions.findLast(x => !rt || x.runtime === rt))?.name ?? ""
+  version = m.versions.find(x => x.name === v)?.name ?? (m.versions.find(x => x.name === m.current && (!rt || x.runtime === rt)) ?? m.versions.findLast(x => !rt || x.runtime === rt))?.name ?? ""
   runtime = rt ?? m.versions.find(x => x.name === version).runtime
   undo()
   if (other) $("details").scrollTop = 0
@@ -202,8 +202,8 @@ function drawHarness() {
     const now = (m.versions.find(v => v.name === m.current) ?? m.versions.at(-1)).told, next = open()?.told ?? now
     const later = [["port", "Port"], ["context", "Context"], ["images", "Images"]].filter(([k]) => now[k] !== next[k] && !now.guessed.includes(k) && !next.guessed.includes(k))
       .map(([k, name]) => difference({ field: name, from: now[k], to: next[k] }))
-    if (h.linked && later.length) line("Starting this version changes Pi. " + later.join(", "))
-    else if (h.linked) line("Kept right each time you start this model. Pi keeps its own temperature and thinking settings.")
+    if (h.linked && later.length) line("Loading this version changes Pi. " + later.join(", "))
+    else if (h.linked) line("Kept right each time you load this model. Pi keeps its own temperature and thinking settings.")
   }
   card.append(ul)
   if (action && !pi.error) {
@@ -218,10 +218,14 @@ function drawHarness() {
 // The command as a shell would take it, one option on each line
 const written = argv => argv.map((a, i) => (i ? a.startsWith("-") ? " \\\n  " : " " : "") + quote(a)).join("")
 
+const unsaved = () => changes().length > 0 || !versions().length
+// The version that is open is the one that loads or runs
+const current = () => !unsaved() && isOn(model()) && state.version === open().name && !state.older
+
 // Colours, error texts and buttons that follow every keystroke
 function mark() {
   if (!model()) return // closed meanwhile
-  const changed = changes().map(([k]) => k), why = blocked(), none = !versions().length
+  const changed = changes().map(([k]) => k), why = blocked(), on = current()
   for (const k of Object.keys(form)) {
     const input = $("f-" + k)
     if (!input) return // the fields are about to be built
@@ -229,19 +233,19 @@ function mark() {
     input.setAttribute("aria-invalid", !!errors[k])
     $("e-" + k).textContent = errors[k] ?? ""
   }
-  const unsaved = changed.length > 0 || none, current = !unsaved && isOn(model()) && state.version === open().name && !state.older
-  $("name").hidden = !unsaved
+  $("name").hidden = !unsaved()
   $("undo").disabled = !changed.length
-  $("save").disabled = busy || !unsaved || !!why
+  $("save").disabled = busy || !unsaved() || !!why
   $("cmd").textContent = written(command)
-  $("start").textContent = current ? state.state === "loading" ? "Loading" : "Running" : unsaved ? "Save and start" : "Start"
-  $("start").disabled = busy || current || model().missing || !!why || state.state === "loading"
-  $("hint").textContent = model().away ? `Its folder isn't connected, so this model can't be loaded: ${model().folder}`
-    : model().missing ? "The file is missing, so this model can't start." : why
-    || (!current && state.state === "running" ? `Starting stops ${state.title} on ${state.runtime}.` : "")
+  $("start").textContent = on ? state.state === "loading" ? "Loading" : "Unload" : unsaved() ? "Save and load" : "Load"
+  $("start").disabled = busy || state.state === "loading" || !on && (model().missing || !!why)
+  $("hint").textContent = on ? "" : model().away ? `Its folder isn't connected, so this model can't be loaded: ${model().folder}`
+    : model().missing ? "The file is missing, so this model can't be loaded." : why
+    || (state.state === "running" ? `Loading it unloads ${state.title} from ${state.runtime}.` : "")
 }
 
 $("close").onclick = () => leave(closeModel)
+$("nowName").onclick = () => leave(() => { setPage("models"); openModel(state.model, undefined, state.version) })
 document.addEventListener("keydown", e => {
   if (e.key !== "Escape" || !name || $("modelsPage").hidden || document.querySelector("dialog[open]") || e.target.type === "search" && e.target.value) return
   e.preventDefault() // or it would also close the question that this may ask
@@ -251,7 +255,8 @@ $("name").oninput = mark
 $("undo").onclick = undo
 $("save").onclick = save
 $("start").onclick = () => once(async () => {
-  if ((changes().length || !versions().length) && !await saveNow()) return false
+  if (current()) return act(() => api("stop", {}))
+  if (unsaved() && !await saveNow()) return false
   return act(() => api("start", { model: name, version }))
 })
 $("rename").onclick = async () => {

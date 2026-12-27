@@ -146,9 +146,10 @@ function drawNow() {
   const s = state, at = `${s.runtime} :${s.port} · ${s.version}`
   const waited = Math.max(0, Math.round(Date.now() / 1000 - s.since))
   $("dot").className = "dot " + s.state
-  $("nowName").textContent = s.state === "off" ? "Nothing running" : s.title || "Another program"
+  $("nowName").textContent = s.state === "off" ? "No model is running" : s.title || "Another program"
+  $("nowName").disabled = !["loading", "running", "failed"].includes(s.state) || !data.models.some(m => m.name === s.model)
   $("nowInfo").textContent = {
-    off: "Pick a model and start it",
+    off: "Load one from its card",
     loading: `Loading on ${at} · ${waited < 60 ? waited + " s" : Math.floor(waited / 60) + " min " + waited % 60 + " s"}`,
     running: (s.older ? "Running on older settings · " : "") + "On " + at,
     failed: `Failed on ${at}`,
@@ -161,7 +162,7 @@ function drawNow() {
   $("restart").textContent = s.state === "failed" ? "Try again" : "Restart"
   $("chat").disabled = s.state !== "running"
   $("stop").disabled = s.state === "off" || s.state === "outside"
-  $("stop").textContent = s.state === "failed" ? "Dismiss" : "Stop"
+  $("stop").textContent = s.state === "failed" ? "Dismiss" : "Unload"
   $("gpu").hidden = !s.gpu
   if (s.gpu) {
     $("vramText").textContent = `VRAM ${(s.gpu.used / 1024).toFixed(1)} / ${(s.gpu.total / 1024).toFixed(1)} GiB`

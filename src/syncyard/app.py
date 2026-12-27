@@ -89,7 +89,7 @@ class App:
 
     def start(self, model: str, version: str) -> None:
         if not self._starting.acquire(blocking=False):
-            raise Refused("A model is already starting. Stop it first, or wait until it's ready.")
+            raise Refused("A model is already loading. Unload it first, or wait until it's ready.")
         try:
             self.store.refresh()
             self.rescan()
@@ -101,7 +101,7 @@ class App:
     def _start(self, model: str, version: str) -> None:
         data, unit = self.store.data, self.runner.status()
         if unit.state == "on" and not self._is_ready(unit):
-            raise Refused("A model is already starting. Stop it first, or wait until it's ready.")
+            raise Refused("A model is already loading. Unload it first, or wait until it's ready.")
         saved = self._version(model, version, data)
         command = build(data, model, saved["runtime"], saved["settings"], saved.get("extraArguments", []))
         if not os.path.exists(self._path(data, model)):

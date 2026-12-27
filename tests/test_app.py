@@ -143,7 +143,7 @@ def test_double_start(app):
     app.save_version("a", "Slow", "fake", {"delay": 3}, "")
     with ThreadPoolExecutor() as pool:
         results = [f.exception() for f in [pool.submit(app.start, "a", "Slow") for _ in range(2)]]
-    assert sum(r is None for r in results) == 1 and "already starting" in str(next(r for r in results if r))
+    assert sum(r is None for r in results) == 1 and "already loading. Unload it first" in str(next(r for r in results if r))
 
 
 def test_stop_while_loading(app):

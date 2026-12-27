@@ -29,7 +29,8 @@ footer { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 28px; pad
 .now { flex: 1 1 320px; display: flex; gap: 12px; align-items: center; }
 .dot { width: 11px; height: 11px; border-radius: 50%; background: #555; flex: none; }
 .dot.running { background: var(--good); } .dot.loading { background: var(--accent); }
-.now strong { font-size: 16px; }
+#nowName { background: none; border: 0; padding: 0; font-size: 16px; font-weight: 700; text-align: left; overflow-wrap: anywhere; }
+#nowName:disabled { opacity: 1; } #nowName:hover:not(:disabled) { text-decoration: underline; }
 .vram { width: 230px; }
 .vram div { height: 7px; background: var(--raised); border-radius: 4px; overflow: hidden; }
 .vram i { display: block; height: 100%; background: var(--accent); transition: width .5s; }

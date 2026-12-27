@@ -178,19 +178,75 @@ def test_start_and_stop(page):
     page.locator("#start").click()
     expect(page.locator("#nowInfo")).to_contain_text("Loading")
     expect(page.locator("#versions .tag")).to_have_text("loading")
+    expect(card(page, "A").locator(".tag")).to_have_text("loading")
+    expect(page.locator("#start")).to_have_text("Loading")
+    expect(page.locator("#start")).to_be_disabled()
     expect(page.locator("#nowInfo")).to_contain_text("On fake")
     expect(page.locator("#versions .tag")).to_have_text("running")
-    expect(page.locator("#start")).to_have_text("Running")
+    expect(card(page, "A").locator(".tag")).to_have_text("running")
+    expect(page.locator("#start")).to_have_text("Unload")
+    expect(page.locator("#stop")).to_have_text("Unload")
     page.locator("#stop").click()
-    expect(page.locator("#nowName")).to_have_text("Nothing running")
-    expect(page.locator("#start")).to_have_text("Start")
+    expect(page.locator("#nowName")).to_have_text("No model is running")
+    expect(page.locator("#nowInfo")).to_have_text("Load one from its card")
+    expect(page.locator("#start")).to_have_text("Load")
 
 
 def test_save_and_start(page, web):
     page.locator("#f-context").fill("4096")
-    expect(page.locator("#start")).to_have_text("Save and start")
+    expect(page.locator("#start")).to_have_text("Save and load")
     start(page)
     assert web.app.state()["version"] == "Version 2"
+
+
+def test_unload_from_the_card(page):
+    start(page)
+    page.locator("#start").click()
+    expect(page.locator("#nowName")).to_have_text("No model is running")
+    expect(page.locator("#start")).to_have_text("Load")
+
+
+def test_loading_another_says_what_it_unloads(page):
+    start(page)
+    open_card(page, "B")
+    expect(page.locator("#hint")).to_have_text("Loading it unloads A from fake.")
+    page.locator("#start").click()
+    expect(page.locator("#nowName")).to_have_text("B")
+
+
+def test_a_changed_running_model_is_loaded_not_unloaded(page, web):
+    start(page)
+    page.locator("#f-context").fill("4096")
+    expect(page.locator("#start")).to_have_text("Save and load")
+    page.locator("#start").click()
+    expect(page.locator("#nowInfo")).to_contain_text("Version 2")
+    expect(page.locator("#start")).to_have_text("Unload")
+
+
+def test_the_bar_opens_the_running_model(page, web):
+    expect(page.locator("#nowName")).to_be_disabled()
+    web.app.start("b", "First")
+    expect(card(page, "B").locator(".tag")).to_have_text("running")
+    page.locator("#f-context").fill("4096")
+    page.locator("#nowName").click()
+    answer(page, "Keep editing")
+    expect(page.locator("#title")).to_have_text("A")
+    page.locator("#nowName").click()
+    answer(page, "Discard changes")
+    expect(page.locator("#title")).to_have_text("B")
+    page.locator("#close").click()
+    button(page, "About", "#tabs").click()
+    page.locator("#nowName").click()
+    expect(page.locator("#modelsPage")).to_be_visible()
+    expect(page.locator("#title")).to_have_text("B")
+
+
+def test_the_bar_opens_the_version_that_runs(page, web):
+    save(page, "Big", context="4096")
+    web.app.start("a", "First")
+    expect(page.locator("#nowInfo")).to_contain_text("First")
+    page.locator("#nowName").click()
+    expect(page.locator("#f-context")).to_have_value("2048")
 
 
 def test_failed_start(page):
@@ -199,7 +255,7 @@ def test_failed_start(page):
     expect(page.locator("#nowInfo")).to_contain_text("Failed")
     expect(page.locator("#log")).to_contain_text("boom")
     button(page, "Dismiss", "footer").click()
-    expect(page.locator("#nowName")).to_have_text("Nothing running")
+    expect(page.locator("#nowName")).to_have_text("No model is running")
 
 
 def test_older_settings(page, web):
@@ -221,7 +277,7 @@ def test_pi_card(page, web):
     save(page, "Big", context="4096")
     start(page)
     page.locator("#versions button").last.click()
-    expect(card).to_contain_text("Starting this version changes Pi. Context: 4,096 → 2,048")
+    expect(card).to_contain_text("Loading this version changes Pi. Context: 4,096 → 2,048")
 
 
 def test_outside_server(page, web):
@@ -231,6 +287,7 @@ def test_outside_server(page, web):
         expect(page.locator("#nowName")).to_have_text("stranger")
         expect(page.locator("#nowInfo")).to_contain_text("Syncyard didn't start it")
         expect(page.locator("#stop")).to_be_disabled()
+        expect(page.locator("#nowName")).to_be_disabled()
         page.locator("#start").click()
         expect(page.locator("#askText")).to_contain_text("stranger is already running")
     finally:

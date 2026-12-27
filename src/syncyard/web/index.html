@@ -37,7 +37,7 @@
     <div class="group"><h3>Command it will run</h3><pre id="cmd"></pre></div>
     <div class="act"><div class="row">
       <input id="name" placeholder="Name this version (optional)" aria-label="Version name" maxlength="60">
-      <button id="undo">Undo changes</button><button id="save">Save</button><button class="primary" id="start">Start</button>
+      <button id="undo">Undo changes</button><button id="save">Save</button><button class="primary" id="start">Load</button>
     </div><span class="dim" id="hint"></span></div>
   </section>
 </main>
@@ -102,9 +102,9 @@
 
 <footer aria-label="Running model">
   <pre id="log" hidden></pre>
-  <div class="now"><span class="dot" id="dot"></span><div><strong id="nowName"></strong><br><span class="dim" id="nowInfo"></span></div></div>
+  <div class="now"><span class="dot" id="dot"></span><div><button id="nowName"></button><br><span class="dim" id="nowInfo"></span></div></div>
   <div class="vram" id="gpu" hidden><span class="dim" id="vramText"></span><div><i id="vramBar"></i></div></div>
-  <div class="row"><button id="restart" hidden>Restart</button><button id="chat">Open chat</button><button id="stop">Stop</button></div>
+  <div class="row"><button id="restart" hidden>Restart</button><button id="chat">Open chat</button><button id="stop">Unload</button></div>
 </footer>
 
 <dialog id="ask" aria-labelledby="askTitle"><form method="dialog"><h2 id="askTitle"></h2><p id="askText"></p>
