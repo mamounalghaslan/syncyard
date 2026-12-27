@@ -238,6 +238,30 @@ def test_a_drive_that_is_away_keeps_its_ratings(tmp_path, hub, birds, ratings):
     assert ratings.models["wren"] == rated("right/Wren-1B", REV, 8)
 
 
+@pytest.mark.parametrize("status", [401, 403, 404])
+def test_a_refusal_keeps_the_ratings_of_a_drive_that_is_away(tmp_path, hub, birds, ratings, status):
+    check(ratings, birds)
+    before = ratings.models
+    for name in ("wren", "oak"):
+        (tmp_path / name).rename(tmp_path / f"unplugged {name}")
+    hub.status = status  # a filter on the way can answer this for every page
+    check(ratings, birds)
+    assert ratings.models == before and Ratings(ratings.path, hub.url).models == before
+
+
+def test_an_answer_that_is_too_long_stops_only_one_model(hub, birds, ratings, monkeypatch):
+    monkeypatch.setattr("syncyard.ratings.LARGEST_ANSWER", 5000)
+    hub.pages["big/Wren-1B"] = page(1, [f"{n}.gguf" for n in range(1000)])
+    check(ratings, birds)
+    assert ratings.models == {"oak": rated("right/Oak-3B", OTHER, 5)} and ratings.progress()["error"] == ""
+    del hub.pages["big/Wren-1B"]
+    check(ratings, birds)
+    hub.pages["right/Wren-1B"]["files"] += [f"{n}.gguf" for n in range(1000)]
+    hub.pages["right/Oak-3B"]["likes"] = 6
+    check(ratings, birds)
+    assert ratings.models == {"wren": rated("right/Wren-1B", REV, 7), "oak": rated("right/Oak-3B", OTHER, 6)}
+
+
 def test_another_download_is_looked_up_again(tmp_path, hub, birds, ratings):
     check(ratings, birds)
     hub.pages["new/Wren-1B"] = page(3, ["Wren-1B.gguf"], ["9" * 40])

@@ -28,6 +28,10 @@ class Unreachable(RuntimeError):
     """There is no use in asking on; the message is shown to the user."""
 
 
+class TooLong(Unreachable):
+    """One answer is longer than is read. The next one can be fine."""
+
+
 @dataclass(frozen=True)
 class Source:
     """What a download with Hugging Face's own tools leaves beside a file."""
@@ -74,7 +78,10 @@ def _ask(address: str):
     """The answer, or None if there is nothing at that address."""
     try:
         with urllib.request.build_opener(_SameServer).open(address, timeout=PATIENCE) as answer:
-            return json.loads(answer.read(LARGEST_ANSWER))
+            text = answer.read(LARGEST_ANSWER + 1)
+        if len(text) > LARGEST_ANSWER:
+            raise TooLong(TROUBLE)
+        return json.loads(text)
     except urllib.error.HTTPError as e:
         if e.code in (401, 403, 404):  # also what a private page answers
             return None
@@ -109,7 +116,10 @@ def find(source: Source, hub: str = HUB) -> tuple[str, int] | None:
     """The page a file came from, with its likes: the one that has both the file and its revision."""
     seen: set[str] = set()
     for words in searches(source):
-        pages = _ask(f"{hub}/api/models?" + urlencode({"search": words, "full": "true", "limit": 100, "sort": "downloads", "direction": -1}))
+        try:
+            pages = _ask(f"{hub}/api/models?" + urlencode({"search": words, "full": "true", "limit": 100, "sort": "downloads", "direction": -1}))
+        except TooLong:
+            continue
         if not isinstance(pages, list):
             raise Unreachable(TROUBLE)
         for page in pages:
@@ -170,7 +180,11 @@ class Ratings:
         try:
             for i, (name, file, top) in enumerate(wanted, 1):
                 self._at = i, len(wanted)
-                if rating := self._rate(models.get(name), source(file, top), found):
+                try:
+                    rating = self._rate(models.get(name), source(file, top), found)
+                except TooLong:
+                    continue  # it keeps what it had
+                if rating:
                     models[name] = rating
                 else:
                     models.pop(name, None)
@@ -194,7 +208,7 @@ class Ratings:
             if count is not None:
                 return saved | {"likes": count}
         if not here:
-            return None
+            return saved  # it can't be looked up again, and a refusal looks the same as a page that is gone
         if here.revision not in found:
             found[here.revision] = find(here, self.hub)
         page = found[here.revision]

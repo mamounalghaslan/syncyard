@@ -515,7 +515,7 @@ Any other new path that already belongs to another model is refused. If the movi
 
 A model is looked up only if it was downloaded with Hugging Face's own tools, which leave the revision in a `.cache/huggingface` folder beside the file. The page that has both the file and that revision is the right one. Later checks go straight to that page, also while the model's folder isn't connected.
 
-If Hugging Face can't be reached or refuses, the check stops, `error` says why, and every rating it didn't get to stays as it was. A page that is gone leaves no rating. Ratings are kept in `ratings.json` in the folder given with `--state`, not in the setup file.
+If Hugging Face can't be reached or refuses, the check stops, `error` says why, and every rating it didn't get to stays as it was. When a page is gone and the model isn't found on another one, its rating goes too, but not while the model's folder isn't connected. Ratings are kept in `ratings.json` in the folder given with `--state`, not in the setup file.
 
 ## `/api/config/restore`
 
