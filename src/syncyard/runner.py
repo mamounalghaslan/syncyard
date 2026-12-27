@@ -163,12 +163,17 @@ def listeners(names: set[str], proc: Path = Path("/proc")) -> list[tuple[str, in
     return sorted(found, key=lambda server: (server[1], server[0]))
 
 
-def served_name(port: int) -> str | None:
-    answer = _get(port, "/v1/models")
+def served_name(port: int, timeout: float = 2) -> str | None:
+    answer = _get(port, "/v1/models", timeout)
     try:
         return str(json.loads(answer[1])["data"][0]["id"])
     except (TypeError, ValueError, LookupError):
         return None
+
+
+def soon_served_name(port: int) -> str | None:
+    """The same for a port that may be anything's, so a server that is slow to answer isn't waited for."""
+    return served_name(port, timeout=0.5)
 
 
 def served_efforts(port: int, name: str) -> tuple[str, ...] | None:

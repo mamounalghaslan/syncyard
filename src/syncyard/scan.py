@@ -11,6 +11,7 @@ from .command import errors, home
 WEIGHTS = (".gguf", ".safetensors", ".onnx", ".pt", ".pth", ".ckpt", ".bin")
 UNFINISHED = (".incomplete", ".part", ".crdownload")
 SETTLED = 10  # seconds without a change before a file counts as complete
+STARTING = "Starting settings"  # the version a new model gets
 PART = re.compile(r"-(\d{5})-of-(\d{5})$")
 EFFORT_NAMES = ("none", "off", "minimal", "low", "medium", "high", "xhigh", "max")
 _NAME = f"[\"']({'|'.join(EFFORT_NAMES)})[\"']"
@@ -116,6 +117,32 @@ def _image_for(model: Path, models: list[Path], images: list[Path], settled: boo
 def real(file: str) -> str:
     """Where a file really is, whatever links its path goes through."""
     return os.path.realpath(home(file))
+
+
+def below(file: str, folder: str) -> Path | None:
+    """The part of a path below a folder, as written or else through links; None if it isn't under it."""
+    path, top = Path(home(file)), real(folder)
+    if path.is_relative_to(home(folder)):
+        return path.relative_to(home(folder))
+    # The file may itself be a link to somewhere else, so first see whether one of its folders is this one
+    for parent in path.parents:
+        if os.path.realpath(parent) == top:
+            return path.relative_to(parent)
+    place = Path(real(file))
+    return place.relative_to(top) if place.is_relative_to(top) else None
+
+
+def holder(file: str, folders: list[str]) -> str:
+    """The folder a file is under, or nothing. The innermost one, if one is inside another."""
+    around = {folder: inside for folder in folders if (inside := below(file, folder)) is not None}
+    # A folder that holds the path as written counts before one reached through links
+    written = [folder for folder in around if Path(home(file)).is_relative_to(home(folder))]
+    return min(written or around, key=lambda folder: len(around[folder].parts), default="")
+
+
+def away(file: str, folders: list[str], errors: dict[str, str]) -> str:
+    """The listed folder that can't be read and holds a file that can't be seen now, as written or through links; or nothing."""
+    return "" if os.path.exists(home(file)) else holder(file, [folder for folder in folders if folder in errors])
 
 
 def scan(directory: Path, runtimes: dict, now: float) -> Scan:
@@ -298,7 +325,9 @@ def adopt(data: dict, found: Scan) -> bool:
         if image and "mmproj" not in entry.get("companions", {}):
             entry.setdefault("companions", {})["mmproj"] = image
             changed = True
-    new = [model for place, model in scanned.items() if place not in known]
+    # While a folder is away, a link through it can't be followed: a file with the same name may be the one it leads to
+    unsure = {Path(entry["file"]).name for entry in data["models"].values() if away(entry["file"], data["modelDirectories"], found.errors)}
+    new = [model for place, model in scanned.items() if place not in known and Path(model.file).name not in unsure]
     for model in new:
         name, n = model.name, 1
         while name in data["models"]:
@@ -307,7 +336,7 @@ def adopt(data: dict, found: Scan) -> bool:
         runtime = model.runtimes[0]
         data["models"][name] = {
             "title": model.title, "file": model.file, "companions": model.companions, "thinking": model.thinking,
-            "versions": [{"name": "Starting settings", "runtime": runtime, "extraArguments": [],
+            "versions": [{"name": STARTING, "runtime": runtime, "extraArguments": [],
                           "settings": starting_settings(data["runtimes"][runtime], model.context)}]}
         settings = data["models"][name]["versions"][0]["settings"]
         for key in errors(data, name, runtime, settings, []):

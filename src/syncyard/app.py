@@ -15,7 +15,7 @@ from . import scan as scanner
 from .command import CommandError, build, errors, home
 from .config import Broken, Store
 from .pi import Entry, HarnessError, Pi, Wanted, chosen
-from .runner import Runner, RunnerError, Unit, find_program, gpu_memory, listeners, listening, ready, served_efforts, served_name
+from .runner import Runner, RunnerError, Unit, find_program, gpu_memory, listeners, listening, ready, served_efforts, served_name, soon_served_name
 
 GPU_EVERY = 2  # seconds between looks at the GPU
 PORTS_EVERY = 2  # seconds between looks for servers on other ports
@@ -38,6 +38,7 @@ class App:
         self._scan = scanner.Scan([], 0, 0)
         self._gpu: tuple[float, tuple[int, int] | None] = (-GPU_EVERY, None)
         self._other_port: tuple[float, dict | None] = (-PORTS_EVERY, None)
+        self._looking = threading.Lock()  # held while looking at other ports, so only one request waits for that
         self._version_texts: dict[tuple, str] = {}
         self._revision, self._shown = time.time_ns() // 1_000_000, None  # higher than before a restart, so the page notices
         self._revision_lock = threading.Lock()
@@ -102,7 +103,7 @@ class App:
         saved = self._version(model, version, data)
         command = build(data, model, saved["runtime"], saved["settings"], saved.get("extraArguments", []))
         if not os.path.exists(self._path(data, model)):
-            if (folder := self._folder(data, model)) in self._scan.errors:
+            if folder := self._away(data, model):
                 raise Refused(f"{model}'s folder isn't connected: {folder}")
             raise Refused(f"{model}'s file is missing: {data['models'][model]['file']}")
         if not find_program(command.argv[0]):
@@ -187,9 +188,13 @@ class App:
 
     def _elsewhere(self, unit: Unit) -> dict | None:
         """A model server on any other port that Syncyard didn't start. It's only shown, and never blocks a start."""
-        if time.monotonic() - self._other_port[0] >= PORTS_EVERY:
-            found = self._look_elsewhere(unit)
-            self._other_port = (time.monotonic(), found)  # the time after the look, which can take a while itself
+        if self._looking.acquire(blocking=False):  # or else the last answer will do
+            try:
+                now = time.monotonic()
+                if now - self._other_port[0] >= PORTS_EVERY:
+                    self._other_port = (now, self._look_elsewhere(unit))
+            finally:
+                self._looking.release()
         return self._other_port[1]
 
     def _look_elsewhere(self, unit: Unit) -> dict | None:
@@ -200,7 +205,7 @@ class App:
                 programs.setdefault(program, name)
         known = {unit.port, *(runtime["port"] for runtime in runtimes.values())}  # Syncyard's own run, and what _outside looks at
         for program, port in listeners(set(programs)):
-            if port not in known and (model := served_name(port)):
+            if port not in known and (model := soon_served_name(port)):
                 return {"model": model, "runtime": programs[program], "port": port}
         return None
 
@@ -262,13 +267,13 @@ class App:
         by_name = {name: e for name in data["models"] if (e := self._chosen(data, entries, name))}
         models = []
         for name, entry in data["models"].items():
-            folder = self._folder(data, name)
+            folder = scanner.holder(entry["file"], data["modelDirectories"])
             if entry.get("hidden") or not folder:  # one under no listed folder has no card
                 continue
             size, seen = self._size(self._path(data, name)), found.get(scanner.real(entry["file"]))
             models.append({
                 "name": name, "title": entry.get("title") or name, "file": entry["file"], "missing": size is None,
-                "folder": folder, "away": size is None and folder in self._scan.errors,
+                "folder": folder, "away": size is None and bool(self._away(data, name)),
                 "size": seen.size if seen else size or 0,
                 "new": "current" not in entry, "thinking": entry.get("thinking", False), "companions": entry.get("companions", {}),
                 "runtimes": scanner.openers(Path(entry["file"]), data["runtimes"]), "current": entry.get("current"),
@@ -492,27 +497,39 @@ class App:
         old = old.strip()
         with self._edit() as data:
             listed = data["modelDirectories"]
-            if not Path(home(old)).is_absolute() or all(self._below(old, folder) is None for folder in listed):
+            if not Path(home(old)).is_absolute() or all(scanner.below(old, folder) is None for folder in listed):
                 raise Refused(f"{old or 'That'} isn't one of your model folders.")
             new = self._directory(new)
 
             def moved(file: str) -> str:
-                below = self._below(file, old)
+                below = scanner.below(file, old)
                 return file if below is None else str(Path(new) / below)
 
             models = data["models"]
             places = {name: scanner.real(entry["file"]) for name, entry in models.items()}
             files = {name: moved(entry["file"]) for name, entry in models.items()}
             # Every refusal comes before anything is changed: a model must keep its own file
+            replaced = set()  # entries a scan made for files that were moved already
             for name, file in files.items():
-                target = scanner.real(file)
-                if target != places[name] and (other := next((n for n, place in places.items() if place == target), None)):
-                    raise Refused(f"{file} already belongs to {other}.")
+                target, was = scanner.real(file), models[name]["file"]
+                if name in replaced or target == places[name]:
+                    continue
+                for other in [n for n, place in places.items() if place == target]:
+                    if os.path.exists(home(was)):
+                        raise Refused(f"{file} already belongs to {other}, and {was} is still there too. "
+                                      "Move that one somewhere else first, then change the folder again.")
+                    if not self._untouched(data, other):
+                        raise Refused(f"{file} already belongs to {other}, which has been used or set up already. "
+                                      f"Remove {name} or {other} from the setup file, then change the folder again.")
+                    replaced.add(other)
             for name, file in files.items():
                 was = models[name]["file"]
-                if file != was and os.path.exists(home(was)) and not os.path.exists(home(file)):
+                if name not in replaced and file != was and os.path.exists(home(was)) and not os.path.exists(home(file)):
                     raise Refused(f"{was} is still in {old}, and not in {new}. Move the folder first, then change it here.")
             for name, entry in models.items():
+                if name in replaced:
+                    entry["hidden"] = True  # its file is another entry's now, and entries are never removed
+                    continue
                 entry["file"] = files[name]
                 if companions := entry.get("companions"):
                     entry["companions"] = {key: moved(image) for key, image in companions.items()}
@@ -570,22 +587,12 @@ class App:
         return Path(home(folder)) == Path(home(other)) or scanner.real(folder) == scanner.real(other)
 
     @staticmethod
-    def _below(file: str, folder: str) -> Path | None:
-        """The part of a path below a folder, as written or else through links; None if it isn't under it."""
-        path, top = Path(home(file)), scanner.real(folder)
-        if path.is_relative_to(home(folder)):
-            return path.relative_to(home(folder))
-        # The file may itself be a link to somewhere else, so first see whether one of its folders is this one
-        for parent in path.parents:
-            if os.path.realpath(parent) == top:
-                return path.relative_to(parent)
-        real = Path(scanner.real(file))
-        return real.relative_to(top) if real.is_relative_to(top) else None
+    def _untouched(data: dict, model: str) -> bool:
+        """Whether an entry is as a scan made it: only the starting settings, never run, and linked to no harness."""
+        entry = data["models"][model]
+        linked = any(model in (harness.get("models") or []) for harness in data["harnesses"].values() if isinstance(harness, dict))
+        return [version["name"] for version in entry["versions"]] == [scanner.STARTING] and "current" not in entry and not linked
 
-    def _folder(self, data: dict, model: str) -> str:
-        """The listed folder the model's file is under, or nothing. The innermost one, if one is inside another."""
-        file = data["models"][model]["file"]
-        around = {folder: below for folder in data["modelDirectories"] if (below := self._below(file, folder)) is not None}
-        # A folder that holds the path as written counts before one reached through links
-        written = [folder for folder in around if Path(home(file)).is_relative_to(home(folder))]
-        return min(written or around, key=lambda folder: len(around[folder].parts), default="")
+    def _away(self, data: dict, model: str) -> str:
+        """The listed folder that isn't connected and keeps the model's file from being seen, or nothing."""
+        return scanner.away(data["models"][model]["file"], data["modelDirectories"], self._scan.errors)

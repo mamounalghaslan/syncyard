@@ -227,6 +227,53 @@ def test_looks_at_other_ports_at_most_every_two_seconds(app, monkeypatch):
     assert len(looks) == 2
 
 
+def test_a_listener_that_never_answers_holds_the_state_up_only_shortly(app, monkeypatch):
+    with socket.create_server(("127.0.0.1", 0)) as s:  # the system accepts for it, and nothing ever answers
+        monkeypatch.setattr("syncyard.app.listeners", lambda names: [("fake_server.py", s.getsockname()[1])])
+        began = time.monotonic()
+        assert app.state()["state"] == "off"
+        assert time.monotonic() - began < 1.5
+
+
+def test_one_look_at_other_ports_at_a_time(app, elsewhere, monkeypatch):
+    looks, inside, go = [], threading.Event(), threading.Event()
+
+    def look(names):
+        looks.append(names)
+        if len(looks) == 1:
+            return [("fake_server.py", elsewhere[1])]
+        inside.set()
+        go.wait(10)
+        return []
+    monkeypatch.setattr("syncyard.app.listeners", look)
+    monkeypatch.setattr("syncyard.app.PORTS_EVERY", 0)
+    assert app.state()["title"] == "theirs"
+    with ThreadPoolExecutor() as pool:
+        slow = pool.submit(app.state)
+        try:
+            assert inside.wait(5)
+            meanwhile = pool.submit(app.state).result(5)
+            assert (meanwhile["title"], len(looks), slow.done()) == ("theirs", 2, False)
+        finally:
+            go.set()
+        assert slow.result(5)["state"] == "off"
+
+
+def test_the_time_between_looks_counts_from_the_start_of_one(app, monkeypatch):
+    looks, now = [], [1000.0]
+
+    def look(names):
+        looks.append(names)
+        now[0] += 1.5  # how long it takes
+        return []
+    monkeypatch.setattr("syncyard.app.listeners", look)
+    monkeypatch.setattr("syncyard.app.time.monotonic", lambda: now[0])
+    app.state()
+    now[0] += 0.5
+    app.state()
+    assert len(looks) == 2
+
+
 def test_new_backend_finds_the_model(app):
     app.save_version("a", "Slow", "fake", {"delay": 1}, "")
     app.harness_put("b")
@@ -489,6 +536,77 @@ def test_a_folder_that_goes_away_keeps_its_models(app, tmp_path):
     assert not model(app, "c")["missing"] and len(app.store.data["models"]) == 3
 
 
+@pytest.fixture
+def linked(app, tmp_path) -> tuple[Path, Path]:
+    """Two listed folders: x is in the second, and its entry is written through a link in the first; y is only in the second."""
+    first, second = Path(app.store.data["modelDirectories"][0]), tmp_path / "second"
+    (second / "in").mkdir(parents=True)
+    for file in (first / "a.fake", first / "b.fake", second / "in/x.fake", second / "y.fake"):
+        file.touch()
+        old(file)
+    (first / "link").symlink_to(second / "in")
+    app.rescan()
+    app.add_model_directory(str(second))
+    assert {name: m["file"] for name, m in app.store.data["models"].items()} == {
+        "a": f"{first}/a.fake", "b": f"{first}/b.fake", "x": f"{first}/link/x.fake", "y": f"{second}/y.fake"}
+    return first, second
+
+
+@pytest.mark.parametrize("start", ["models", "shortcut"])
+def test_a_model_whose_link_is_away_is_not_adopted_twice(app, linked, tmp_path, start):
+    first, _ = linked
+    (tmp_path / "shortcut").symlink_to(first)
+    edit(app, lambda d: d["models"]["x"].update(file=f"{tmp_path}/{start}/link/x.fake"))
+    saved = app.store.path.read_text()
+    first.rename(tmp_path / "unplugged")
+    app.rescan()
+    assert app.store.path.read_text() == saved and model(app, "y")["missing"] is False
+    (tmp_path / "unplugged").rename(first)
+    app.rescan()
+    assert app.store.path.read_text() == saved and [m["name"] for m in app.overview()["models"]] == ["a", "b", "x", "y"]
+
+
+def test_a_new_file_is_adopted_while_another_folder_is_away(app, linked, tmp_path):
+    first, second = linked
+    first.rename(tmp_path / "unplugged")
+    (second / "new.fake").touch()
+    old(second / "new.fake")
+    app.rescan()
+    assert list(app.store.data["models"]) == ["a", "b", "x", "y", "new"] and model(app, "new")["file"] == f"{second}/new.fake"
+
+
+def test_adding_the_new_place_of_a_folder_that_is_gone_adopts_nothing_twice(app, linked, tmp_path):
+    first, _ = linked
+    first.rename(tmp_path / "moved")
+    app.add_model_directory(str(tmp_path / "moved"))
+    assert list(app.store.data["models"]) == ["a", "b", "x", "y"]
+    app.change_model_directory(str(first), str(tmp_path / "moved"))
+    assert list(app.store.data["models"]) == ["a", "b", "x", "y"] and not any(m["missing"] for m in app.overview()["models"])
+
+
+def test_a_model_is_away_when_the_folder_its_link_leads_to_is(app, linked, tmp_path):
+    first, second = linked
+    second.rename(tmp_path / "unplugged")
+    app.rescan()
+    x = model(app, "x")
+    assert (x["missing"], x["away"], x["folder"]) == (True, True, str(first)) and not model(app, "a")["away"]
+    with pytest.raises(Refused, match=f"x's folder isn't connected: {second}$"):
+        app.start("x", "Starting settings")
+    (tmp_path / "unplugged").rename(second)
+    app.rescan()
+    x = model(app, "x")
+    assert (x["missing"], x["away"]) == (False, False)
+
+
+def test_a_file_gone_from_a_folder_that_is_there_is_missing_and_not_away(app, linked, tmp_path):
+    first, second = linked
+    (second / "in/x.fake").unlink()
+    (second / "y.fake").unlink()
+    first.rename(tmp_path / "unplugged")
+    app.rescan()
+    assert (model(app, "x")["away"], model(app, "y")["missing"], model(app, "y")["away"]) == (True, True, False)
+
+
 def test_a_running_model_outlives_its_folder(app, tmp_path):
     app.start("a", "First")
     settle(app)
@@ -658,6 +776,89 @@ def test_change_never_lands_on_another_model(app, tmp_path):
     with pytest.raises(Refused, match="already belongs to"):
         app.change_model_directory(str(folder), str(moved))
     assert app.store.path.read_text() == before
+
+
+@pytest.fixture
+def adopted_again(app, tmp_path) -> tuple[Path, Path]:
+    """Part of the first folder was moved into the second, and a scan gave the file there a fresh entry, c-2."""
+    first, second = Path(app.store.data["modelDirectories"][0]), tmp_path / "second"
+    (first / "part").mkdir()
+    (first / "part/c.fake").touch()
+    old(first / "part/c.fake")
+    second.mkdir()
+    app.add_model_directory(str(second))
+    app.save_version("c", "Big", "fake", {"context": 4096}, "")
+    app.harness_put("c")
+    (first / "part").rename(second / "part")
+    app.rescan()
+    assert app.store.data["models"]["c-2"]["file"] == f"{second}/part/c.fake"
+    return first / "part", second / "part"
+
+
+def test_change_takes_a_file_over_from_an_untouched_entry(app, adopted_again):
+    before, now = adopted_again
+    versions, fresh = app.store.data["models"]["c"]["versions"], app.store.data["models"]["c-2"]
+    app.change_model_directory(str(before), str(now))
+    data = app.store.data
+    assert data["models"]["c"]["file"] == f"{now}/c.fake" and data["models"]["c"]["versions"] == versions
+    assert data["harnesses"]["pi"]["models"] == ["c"] and data["models"]["c-2"] == fresh | {"hidden": True}
+    assert [m["name"] for m in app.overview()["models"]] == ["a", "b", "c"] and not model(app, "c")["missing"]
+
+
+@pytest.mark.parametrize("touch", [
+    lambda d: d["models"]["c-2"]["versions"].append({"name": "Mine", "runtime": "fake", "settings": {}}),
+    lambda d: d["models"]["c-2"]["versions"][0].update(name="Mine"),
+    lambda d: d["models"]["c-2"].update(current="Starting settings"),
+    lambda d: d["harnesses"]["pi"]["models"].append("c-2"),
+    lambda d: d["harnesses"].update(other={"models": ["c-2"]}),
+])
+def test_change_takes_nothing_from_an_entry_that_was_used(app, adopted_again, touch):
+    before, now = adopted_again
+    edit(app, touch)
+    saved = app.store.path.read_text()
+    with pytest.raises(Refused, match="already belongs to c-2, which has been used or set up already. Remove c or c-2 from the setup file, then change the folder again"):
+        app.change_model_directory(str(before), str(now))
+    assert app.store.path.read_text() == saved
+
+
+@pytest.mark.parametrize("removed", ["c", "c-2"])
+def test_removing_one_of_the_two_entries_is_a_way_out(app, adopted_again, removed):
+    before, now = adopted_again
+
+    def change(d):
+        d["models"]["c-2"]["versions"][0]["name"] = "Mine"
+        d["models"].pop(removed)
+        d["harnesses"]["pi"]["models"] = [name for name in ["c"] if name != removed]
+    edit(app, change)
+    app.rescan()
+    app.change_model_directory(str(before), str(now))
+    assert [m["name"] for m in app.overview()["models"] if m["file"] == f"{now}/c.fake"] == [{"c": "c-2", "c-2": "c"}[removed]]
+
+
+def test_change_into_a_folder_below_takes_over_what_a_scan_adopted(app):
+    folder = Path(app.store.data["modelDirectories"][0])
+    (folder / "sub").mkdir()
+    for name in ("a.fake", "b.fake"):
+        (folder / name).rename(folder / "sub" / name)
+        old(folder / "sub" / name)
+    app.rescan()
+    assert list(app.store.data["models"]) == ["a", "b", "a-2", "b-2"]
+    app.change_model_directory(str(folder), str(folder / "sub"))
+    assert [(m["name"], m["file"], m["missing"]) for m in app.overview()["models"]] == [
+        ("a", f"{folder}/sub/a.fake", False), ("b", f"{folder}/sub/b.fake", False)]
+
+
+def test_change_keeps_two_files_apart_while_both_are_there(app, adopted_again):
+    before, now = adopted_again
+    before.mkdir()
+    (before / "c.fake").touch()
+    saved = app.store.path.read_text()
+    with pytest.raises(Refused, match=f"already belongs to c-2, and {before}/c.fake is still there too"):
+        app.change_model_directory(str(before), str(now))
+    assert app.store.path.read_text() == saved
+    (before / "c.fake").unlink()  # what the message asks for
+    app.change_model_directory(str(before), str(now))
+    assert model(app, "c")["file"] == f"{now}/c.fake"
 
 
 def test_remove_takes_the_cards_and_keeps_the_entries(app):
