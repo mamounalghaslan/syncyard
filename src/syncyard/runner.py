@@ -113,6 +113,56 @@ def listening(port: int) -> bool:
         return False
 
 
+def _listening_sockets(proc: Path) -> dict[str, int]:
+    """The port of each TCP socket this account listens on, by what a link in a process's fd folder calls it."""
+    ports = {}
+    for table in ("tcp", "tcp6"):
+        try:
+            lines = (proc / "net" / table).read_text().splitlines()
+        except OSError:
+            continue
+        for line in lines:
+            fields = line.split()
+            try:
+                if fields[3] == "0A" and int(fields[7]) == os.getuid():
+                    ports[f"socket:[{fields[9]}]"] = int(fields[1].rpartition(":")[2], 16)
+            except (LookupError, ValueError):
+                pass
+    return ports
+
+
+def _goes_by(process: Path) -> list[str]:
+    """Its short name, which the kernel cuts to 15 characters, and the last part of its first three command words:
+    the server in `python -m server` is only in the third."""
+    words = (process / "cmdline").read_bytes().split(b"\0")[:3]
+    return [(process / "comm").read_text(errors="replace").strip(), *(os.fsdecode(word).rpartition("/")[2] for word in words)]
+
+
+def listeners(names: set[str], proc: Path = Path("/proc")) -> list[tuple[str, int]]:
+    """The name and port of each server this account runs under one of these names. What can't be read is skipped."""
+    ports, found = _listening_sockets(proc), set()
+    try:
+        processes = [p for p in proc.iterdir() if p.name.isdecimal()]
+    except OSError:
+        return []
+    for process in processes:
+        try:
+            if process.stat().st_uid != os.getuid():
+                continue
+            name = next((n for n in _goes_by(process) if n and n in names), None)
+            links = list((process / "fd").iterdir()) if name else []
+        except OSError:  # it ended meanwhile, or doesn't let itself be read
+            continue
+        for link in links:
+            try:
+                port = ports.get(os.readlink(link))
+            except OSError:
+                continue
+            if port:
+                found.add((name, port))
+    return sorted(found, key=lambda server: (server[1], server[0]))
+
+
 def served_name(port: int) -> str | None:
     answer = _get(port, "/v1/models")
     try:

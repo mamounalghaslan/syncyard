@@ -111,6 +111,8 @@ def test_valid_config_has_no_problems(config):
     (lambda d: d["runtimes"].update(two=dict(d["runtimes"]["fake"])), "runtimes.two.port"),
     (lambda d: d["runtimes"]["fake"].update(command="a b"), "runtimes.fake.command"),
     (lambda d: d["runtimes"]["fake"].update(command=["a"]), "runtimes.fake.command"),
+    (lambda d: d["runtimes"]["fake"].update(programs="a"), "runtimes.fake.programs"),
+    (lambda d: d["runtimes"]["fake"].update(programs=["a", 1]), "runtimes.fake.programs"),
     (lambda d: d["runtimes"]["fake"].update(opens=[]), "runtimes.fake.opens"),
     (lambda d: d["runtimes"]["fake"].update(ready="health"), "runtimes.fake.ready"),
     (lambda d: d["runtimes"]["fake"]["settings"]["context"].pop("arguments"), "runtimes.fake.settings.context.arguments"),

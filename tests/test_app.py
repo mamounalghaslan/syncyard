@@ -1,5 +1,6 @@
 import json
 import os
+import socket
 import subprocess
 import sys
 import threading
@@ -152,6 +153,61 @@ def test_outside_server_blocks_start(app, outside):
         app.start("a", "First")
     app.stop()
     assert outside.poll() is None
+
+
+@pytest.fixture
+def elsewhere():
+    """A server that Syncyard didn't start, on a port no runtime has."""
+    port = free_port()
+    process = subprocess.Popen([sys.executable, FAKE_SERVER, "--file", "x", "--name", "theirs", "--port", str(port)], stdout=subprocess.DEVNULL)
+    wait(lambda: listening(port))
+    yield process, port
+    process.kill()
+    process.wait()
+
+
+def test_a_server_on_another_port_is_noticed_and_blocks_nothing(app, elsewhere):
+    server, port = elsewhere
+    fields = set(app.state())
+    s = wait(lambda: app.state()["state"] == "outside" and app.state())
+    assert (s["title"], s["runtime"], s["port"]) == ("theirs", "fake", port) and set(s) == fields
+    app.start("a", "First")
+    assert settle(app)["state"] == "running" and server.poll() is None
+    app.stop()
+    assert server.poll() is None
+
+
+def test_a_server_on_another_port_goes_by_the_command_without_programs(app, elsewhere, tmp_path):
+    def change(d):
+        d["runtimes"]["fake"].pop("programs")
+        d["runtimes"]["fake"]["command"][0] = str(tmp_path / "bin" / "fake_server.py")
+    edit(app, change)
+    assert app.state()["port"] == elsewhere[1]
+
+
+def test_a_listener_on_another_port_without_a_model_is_not_shown(app, monkeypatch):
+    with socket.create_server(("127.0.0.1", 0)) as s:
+        monkeypatch.setattr("syncyard.app.listeners", lambda names: [("fake_server.py", s.getsockname()[1])])
+        monkeypatch.setattr("syncyard.app.served_name", lambda port: None)
+        assert app.state()["state"] == "off"
+
+
+def test_own_run_is_never_a_server_on_another_port(app):
+    app.start("a", "First")
+    settle(app)
+    edit(app, lambda d: d["runtimes"]["fake"].update(port=free_port()))
+    assert app._elsewhere(app.runner.status()) is None
+
+
+def test_looks_at_other_ports_at_most_every_two_seconds(app, monkeypatch):
+    looks, now = [], [1000.0]
+    monkeypatch.setattr("syncyard.app.listeners", lambda names: looks.append(names) or [])
+    monkeypatch.setattr("syncyard.app.time.monotonic", lambda: now[0])
+    app.state(), app.state()
+    assert looks == [{"fake_server.py"}]
+    now[0] += 2
+    app.state()
+    assert len(looks) == 2
 
 
 def test_new_backend_finds_the_model(app):

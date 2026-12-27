@@ -16,6 +16,11 @@
     "basalt-inference",
     "--version"
   ],
+  "programs": [
+    "basalt-inference",
+    "basalt",
+    "serve.server"
+  ],
   "environment": {},
   "port": 9932,
   "opens": [

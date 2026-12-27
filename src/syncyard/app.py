@@ -15,9 +15,10 @@ from . import scan as scanner
 from .command import CommandError, build, errors, home
 from .config import Broken, Store
 from .pi import Entry, HarnessError, Pi, Wanted, chosen
-from .runner import Runner, RunnerError, Unit, find_program, gpu_memory, listening, ready, served_efforts, served_name
+from .runner import Runner, RunnerError, Unit, find_program, gpu_memory, listeners, listening, ready, served_efforts, served_name
 
 GPU_EVERY = 2  # seconds between looks at the GPU
+PORTS_EVERY = 2  # seconds between looks for servers on other ports
 
 
 class Refused(RuntimeError):
@@ -35,6 +36,7 @@ class App:
         self._notice: str | None = None
         self._scan = scanner.Scan([], 0, 0)
         self._gpu: tuple[float, tuple[int, int] | None] = (-GPU_EVERY, None)
+        self._other_port: tuple[float, dict | None] = (-PORTS_EVERY, None)
         self._version_texts: dict[tuple, str] = {}
         self._revision, self._shown = time.time_ns() // 1_000_000, None  # higher than before a restart, so the page notices
         self._revision_lock = threading.Lock()
@@ -182,6 +184,25 @@ class App:
                 return {"model": served_name(port) or "", "runtime": name, "port": port}
         return None
 
+    def _elsewhere(self, unit: Unit) -> dict | None:
+        """A model server on any other port that Syncyard didn't start. It's only shown, and never blocks a start."""
+        if time.monotonic() - self._other_port[0] >= PORTS_EVERY:
+            found = self._look_elsewhere(unit)
+            self._other_port = (time.monotonic(), found)  # the time after the look, which can take a while itself
+        return self._other_port[1]
+
+    def _look_elsewhere(self, unit: Unit) -> dict | None:
+        runtimes = self.store.data["runtimes"]
+        programs: dict[str, str] = {}
+        for name, runtime in runtimes.items():
+            for program in runtime.get("programs", [Path(runtime["command"][0]).name]):
+                programs.setdefault(program, name)
+        known = {unit.port, *(runtime["port"] for runtime in runtimes.values())}  # Syncyard's own run, and what _outside looks at
+        for program, port in listeners(set(programs)):
+            if port not in known and (model := served_name(port)):
+                return {"model": model, "runtime": programs[program], "port": port}
+        return None
+
     # ---- What the page shows
 
     def state(self) -> dict:
@@ -198,7 +219,7 @@ class App:
             shown |= {"state": "running" if self._is_ready(unit) else "loading", "older": older, "canRestart": older and bool(version)}
         elif run:
             shown |= {"state": "failed", "log": self.runner.log(run.invocation), "canRestart": bool(version)}
-        elif outside := self._outside(unit):
+        elif outside := self._outside(unit) or self._elsewhere(unit):
             shown |= {"state": "outside", "title": outside["model"]} | outside
         shown["page"] = data["runtimes"].get(shown["runtime"], {}).get("page", "/")
         gpu = self._gpu_memory()

@@ -54,6 +54,13 @@
             },
             "description": "A command that prints the runtime's version."
           },
+          "programs": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The names its server's process can go by, so that one Syncyard didn't start is noticed on any port. Without it, the name of the command's program."
+          },
           "environment": {
             "type": "object",
             "additionalProperties": {

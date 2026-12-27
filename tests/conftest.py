@@ -51,6 +51,7 @@ def config(tmp_path) -> dict:
         "modelDirectories": [str(models)],
         "runtimes": {"fake": {
             "command": [sys.executable, FAKE_SERVER, "--file", "{file}", "--name", "{name}", "--port", "{port}"],
+            "programs": ["fake_server.py"],
             "environment": {}, "port": free_port(), "opens": ["*.fake"], "ready": "/health", "page": "/",
             "settings": {
                 "context": number("Context", "--context", 512, 1048576, whole=True, default=2048),

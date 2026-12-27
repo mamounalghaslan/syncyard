@@ -107,6 +107,8 @@ def _runtime_problems(at: str, runtime: object, ports: dict[int, str]) -> Iterat
         yield f"{at}.command: Needs {{file}} or {{folder}}, so the runtime knows what to open"
     if "versionCommand" in runtime and not (_texts(runtime["versionCommand"]) and runtime["versionCommand"]):
         yield f"{at}.versionCommand: Must be a list of texts"
+    if not _texts(runtime.get("programs", [])):
+        yield f"{at}.programs: Must be a list of texts"
     environment = runtime.get("environment", {})
     if not isinstance(environment, dict) or not all(isinstance(v, str) for v in environment.values()):
         yield f"{at}.environment: Must be an object with text values"
