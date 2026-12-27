@@ -79,6 +79,15 @@ def test_bad_body(web, body, status):
     assert post(web, "/api/start", body).status == status
 
 
+@pytest.mark.parametrize("favorite", [1, "true", None])
+def test_yes_or_no_is_nothing_else(web, favorite):
+    assert post(web, "/api/favorite", {"model": "a", "version": "", "favorite": favorite}).status == 400
+
+
+def test_a_yes_is_not_a_number(web):
+    assert post(web, "/api/runtimes", {"name": "fake", "program": "x", "port": True}).status == 400
+
+
 def test_start_follows_to_running_without_help(web):
     assert post(web, "/api/start", {"model": "a", "version": "First"}).status == 200
     wait(lambda: json.loads(ask(web, "GET", "/api/state").text)["state"] == "running")
@@ -104,6 +113,8 @@ def test_every_action_is_reachable(web, tmp_path):
         assert post(web, "/api/model-directories/" + path, body).status == 200
         r = post(web, "/api/model-directories/" + path, body)
         assert r.status == 400 and "isn't one of your model folders" in json.loads(r.text)["error"]
+    assert post(web, "/api/favorite", {"model": "a", "version": "", "favorite": True}).status == 200
+    assert post(web, "/api/favorite", {"model": "a", "version": "Large", "favorite": False}).status == 200
     for path, body in (("put", {"model": "a"}), ("remove", {"name": "a", "provider": "fake"}), ("update-all", {})):
         r = post(web, "/api/harness/" + path, body)
         assert r.status in (200, 400) and "unexpected" not in r.text

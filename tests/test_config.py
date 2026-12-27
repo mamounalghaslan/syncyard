@@ -326,3 +326,10 @@ def test_an_old_last_good_copy_still_counts(config, tmp_path):
     assert store.restorable and store.data == config
     store.restore()
     assert json.loads(path.read_text()) == config
+
+
+def test_favorite_is_true_or_false(config):
+    config["models"]["a"]["favorite"] = config["models"]["a"]["versions"][0]["favorite"] = True
+    assert check(config) == []
+    config["models"]["a"]["favorite"] = config["models"]["a"]["versions"][0]["favorite"] = "yes"
+    assert check(config) == ["models.a.favorite: Must be true or false", "models.a.versions[0].favorite: Must be true or false"]

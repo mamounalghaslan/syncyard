@@ -150,6 +150,8 @@ def _version_problems(at: str, data: dict, model: str, version: object, names: s
         yield f'{at}.name: There is already a version called "{name}"'
     else:
         names.add(name.casefold())
+    if not isinstance(version.get("favorite", False), bool):
+        yield f"{at}.favorite: Must be true or false"
     runtime, settings, extra = version.get("runtime"), version.get("settings"), version.get("extraArguments", [])
     if not isinstance(settings, dict):
         yield f"{at}.settings: Must be an object"
@@ -172,7 +174,7 @@ def _model_problems(at: str, data: dict, name: str, model: object) -> Iterator[s
         yield f"{at}.file: {FULL_PATH}"
     if not isinstance(model.get("title", ""), str):
         yield f"{at}.title: Must be text"
-    for flag in ("thinking", "hidden"):
+    for flag in ("thinking", "hidden", "favorite"):
         if not isinstance(model.get(flag, False), bool):
             yield f"{at}.{flag}: Must be true or false"
     companions = model.get("companions", {})

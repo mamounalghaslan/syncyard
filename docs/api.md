@@ -144,14 +144,16 @@ Each of `models`:
 | `file` | The model's file. |
 | `companions` | Other files it needs, by kind, such as `mmproj` (the image file). |
 | `folder` | The listed folder it is under: the one that holds `file` as written, or else one that holds it through links. A path that goes through a link can lead to a file in another listed folder. |
+| `family` | The first folder below `folder` on the way to the file, for grouping models. `""` when the file is directly in `folder`. |
 | `size` | In bytes. 0 if it isn't known. |
 | `missing` | The file can't be found. |
 | `away` | It is missing, and a listed folder it is under couldn't be read at the last look. That is `folder`, or another one that a link in its path leads to. |
 | `new` | It has never run. |
 | `thinking` | Whether it can think. |
+| `favorite` | It has a star. All files with one title have it or don't, when set through `/api/favorite`. |
 | `runtimes` | The runtimes that open this kind of file. |
 | `current` | The version that last became ready, or `null`. |
-| `versions` | Saved versions, oldest first: `name`, `runtime`, `settings`, `extraArguments` and `told`. |
+| `versions` | Saved versions, oldest first: `name`, `runtime`, `settings`, `extraArguments`, `favorite` and `told`. |
 | `harness` | `in` (Pi has it), `linked` (Syncyard looks after it) and `differences`. |
 
 `told` is what a harness is told about a version: `port`, `context`, `images`, and `guessed`, the names of those values that can't be known for sure. A difference has `field`, `from` (what Pi has) and `to` (what it should be).
@@ -244,6 +246,8 @@ An example, from the test setup. It has one extra weight file, in `/models/extra
       "missing": false,
       "folder": "/models",
       "away": false,
+      "family": "",
+      "favorite": false,
       "size": 0,
       "new": false,
       "thinking": false,
@@ -253,6 +257,7 @@ An example, from the test setup. It has one extra weight file, in `/models/extra
       "versions": [
         {
           "extraArguments": [],
+          "favorite": false,
           "name": "First",
           "runtime": "fake",
           "settings": {
@@ -279,6 +284,8 @@ An example, from the test setup. It has one extra weight file, in `/models/extra
       "missing": false,
       "folder": "/models",
       "away": false,
+      "family": "",
+      "favorite": false,
       "size": 0,
       "new": true,
       "thinking": false,
@@ -288,6 +295,7 @@ An example, from the test setup. It has one extra weight file, in `/models/extra
       "versions": [
         {
           "extraArguments": [],
+          "favorite": false,
           "name": "First",
           "runtime": "fake",
           "settings": {
@@ -399,6 +407,16 @@ Answers `{"name": "..."}`, the name it got. A version is never replaced: a name 
 | `old` | text | The version's name now. |
 | `new` | text | Its new name. |
 
+## `/api/favorite`
+
+`POST`. Give a model or one of its versions a star, or take it away. It changes nothing that runs, and Pi isn't told.
+
+| Field | Type | |
+|---|---|---|
+| `model` | text | The model's name. |
+| `version` | text | The version's name. `""` means the model, with every other file shown under the same title. |
+| `favorite` | `true` or `false` | |
+
 ## `/api/harness/put`
 
 `POST`. Add a model to Pi, or bring it up to date, and keep it that way from then on. Pi is told about the model's `current` version, or the newest if it has none.
@@ -467,7 +485,7 @@ This doesn't change the runtime's `programs` list. Pi learns a new port when the
 
 Refused if a model's file is still in the old place and not in the new one, so move the folder first.
 
-A look at the folders after the move may already have given a moved file a new entry. If that entry is untouched and the file is gone from the old place, the model that moves takes the file over, and the new entry is marked `hidden` in the setup file. Untouched means that it has only the one version a new model gets, `Starting settings`, never became ready, and is linked to no harness.
+A look at the folders after the move may already have given a moved file a new entry. If that entry is untouched and the file is gone from the old place, the model that moves takes the file over, and the new entry is marked `hidden` in the setup file. Untouched means that it has only the one version a new model gets, `Starting settings`, never became ready, has no star, and is linked to no harness.
 
 Any other new path that already belongs to another model is refused. If the moving model's own file is still in the old place too, move that file somewhere else first. If the other model has been used or set up, remove one of the two entries from the setup file first, by hand.
 

@@ -272,12 +272,13 @@ class App:
                 continue
             size, seen = self._size(self._path(data, name)), found.get(scanner.real(entry["file"]))
             models.append({
-                "name": name, "title": entry.get("title") or name, "file": entry["file"], "missing": size is None,
+                "name": name, "title": self._title(name, entry), "file": entry["file"], "missing": size is None,
                 "folder": folder, "away": size is None and bool(self._away(data, name)),
-                "size": seen.size if seen else size or 0,
+                "family": family.parts[0] if (family := scanner.below(entry["file"], folder)) and len(family.parts) > 1 else "",
+                "size": seen.size if seen else size or 0, "favorite": entry.get("favorite", False),
                 "new": "current" not in entry, "thinking": entry.get("thinking", False), "companions": entry.get("companions", {}),
                 "runtimes": scanner.openers(Path(entry["file"]), data["runtimes"]), "current": entry.get("current"),
-                "versions": [{"extraArguments": []} | v | {"told": self._told(data, name, v)} for v in entry["versions"]],
+                "versions": [{"extraArguments": [], "favorite": False} | v | {"told": self._told(data, name, v)} for v in entry["versions"]],
                 "harness": {"in": name in by_name, "linked": name in linked,
                             "differences": self._differences(data, name, by_name[name]) if name in by_name else []}})
         default, lost = self.pi.default(), self.pi.lost_default()
@@ -350,6 +351,23 @@ class App:
             self._version(model, old, data)["name"] = new.strip()
             if data["models"][model].get("current") == old:
                 data["models"][model]["current"] = new.strip()
+
+    def set_favorite(self, model: str, version: str, favorite: bool) -> None:
+        """Star a version or, without one, the model: every file that is shown under its title."""
+        with self._edit() as data:
+            if version:
+                starred = [self._version(model, version, data)]
+            else:
+                title = self._title(model, self._model(model, data))
+                starred = [entry for name, entry in data["models"].items() if self._title(name, entry) == title and not entry.get("hidden")]
+            for item in starred:
+                item.pop("favorite", None)
+                if favorite:
+                    item["favorite"] = True
+
+    @staticmethod
+    def _title(name: str, entry: dict) -> str:
+        return entry.get("title") or name
 
     # ---- Harnesses
 
@@ -588,10 +606,11 @@ class App:
 
     @staticmethod
     def _untouched(data: dict, model: str) -> bool:
-        """Whether an entry is as a scan made it: only the starting settings, never run, and linked to no harness."""
+        """Whether an entry is as a scan made it: only the starting settings, never run, no star, and linked to no harness."""
         entry = data["models"][model]
         linked = any(model in (harness.get("models") or []) for harness in data["harnesses"].values() if isinstance(harness, dict))
-        return [version["name"] for version in entry["versions"]] == [scanner.STARTING] and "current" not in entry and not linked
+        starred = any(item.get("favorite") for item in (entry, *entry["versions"]))
+        return [version["name"] for version in entry["versions"]] == [scanner.STARTING] and "current" not in entry and not linked and not starred
 
     def _away(self, data: dict, model: str) -> str:
         """The listed folder that isn't connected and keeps the model's file from being seen, or nothing."""

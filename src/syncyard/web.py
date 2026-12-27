@@ -29,6 +29,7 @@ ACTIONS = {
     "/api/preview": ("preview", {"model": TEXT, "runtime": TEXT, "settings": dict, "extra": TEXT}),
     "/api/versions": ("save_version", {"model": TEXT, "name": TEXT, "runtime": TEXT, "settings": dict, "extra": TEXT}),
     "/api/versions/rename": ("rename_version", {"model": TEXT, "old": TEXT, "new": TEXT}),
+    "/api/favorite": ("set_favorite", {"model": TEXT, "version": TEXT, "favorite": bool}),
     "/api/harness/put": ("harness_put", {"model": TEXT}),
     "/api/harness/remove": ("harness_remove", {"name": TEXT, "provider": TEXT}),
     "/api/harness/update-all": ("harness_update_all", {}),
@@ -137,7 +138,7 @@ class Handler(BaseHTTPRequestHandler):
         try:
             body = json.loads(self.rfile.read(max(length, 0)) or b"{}")
             given = {key: body[key] for key in fields}
-            if not all(isinstance(given[key], kind) and not isinstance(given[key], bool) for key, kind in fields.items()):
+            if not all(isinstance(given[key], kind) and isinstance(given[key], bool) == (kind is bool) for key, kind in fields.items()):
                 raise TypeError
         except (ValueError, KeyError, TypeError):
             return self._refuse(400, "The request wasn't understood.")

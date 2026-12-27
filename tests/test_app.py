@@ -811,6 +811,8 @@ def test_change_takes_a_file_over_from_an_untouched_entry(app, adopted_again):
     lambda d: d["models"]["c-2"].update(current="Starting settings"),
     lambda d: d["harnesses"]["pi"]["models"].append("c-2"),
     lambda d: d["harnesses"].update(other={"models": ["c-2"]}),
+    lambda d: d["models"]["c-2"].update(favorite=True),
+    lambda d: d["models"]["c-2"]["versions"][0].update(favorite=True),
 ])
 def test_change_takes_nothing_from_an_entry_that_was_used(app, adopted_again, touch):
     before, now = adopted_again
@@ -1282,3 +1284,51 @@ def test_overview_lists_folders_nothing_opens(app):
     os.utime(folder / "speech" / "s.onnx", (0, 0))
     app.rescan()
     assert app.overview()["others"] == [{"folder": f"{folder}/speech", "title": "speech", "size": 4, "files": 1}]
+
+
+# ---- Favorites and families
+
+def test_favorite_belongs_to_the_card(app):
+    edit(app, lambda d: d["models"]["b"].update(title="A"))
+    app.set_favorite("a", "", True)
+    assert model(app, "a")["favorite"] and model(app, "b")["favorite"]  # one card, two files
+    app.set_favorite("b", "", False)
+    assert not model(app, "a")["favorite"] and "favorite" not in app.store.data["models"]["a"]
+
+
+def test_favorite_leaves_other_cards_alone(app):
+    app.set_favorite("a", "", True)
+    assert not model(app, "b")["favorite"] and "favorite" not in app.store.data["models"]["b"]
+
+
+def test_favorite_version(app):
+    app.set_favorite("a", "First", True)
+    assert [v["favorite"] for v in model(app, "a")["versions"]] == [True] and not model(app, "a")["favorite"]
+    app.rename_version("a", "First", "Best")
+    assert model(app, "a")["versions"][0]["favorite"]
+    app.save_version("a", "Next", "fake", {}, "")
+    assert [v["favorite"] for v in model(app, "a")["versions"]] == [True, False]
+    app.set_favorite("a", "Best", False)
+    assert "favorite" not in app.store.data["models"]["a"]["versions"][0]
+    with pytest.raises(Refused, match="no version called Nope"):
+        app.set_favorite("a", "Nope", True)
+    with pytest.raises(Refused, match="no model called nope"):
+        app.set_favorite("nope", "", True)
+
+
+def test_a_star_changes_nothing_that_runs(app):
+    app.start("a", "First")
+    settle(app)
+    app.set_favorite("a", "First", True)
+    app.set_favorite("a", "", True)
+    app.tick()
+    assert app.state()["state"] == "running" and not app.state()["older"]
+
+
+def test_family_is_the_first_folder_below(app, tmp_path):
+    folder = tmp_path / "models" / "birds" / "wren"
+    folder.mkdir(parents=True)
+    (folder / "wren-1b.fake").touch()
+    old(folder / "wren-1b.fake")
+    app.rescan()
+    assert (model(app, "wren-1b")["family"], model(app, "a")["family"]) == ("birds", "")

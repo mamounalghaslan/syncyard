@@ -213,6 +213,10 @@
             "type": "boolean",
             "description": "True to leave the model out of the page."
           },
+          "favorite": {
+            "type": "boolean",
+            "description": "True to mark the model as a favorite on the page."
+          },
           "current": {
             "type": "string",
             "description": "The version last started. Harnesses are told about this one."
@@ -246,6 +250,10 @@
                     "type": "string"
                   },
                   "description": "Anything else for the command line, one item each."
+                },
+                "favorite": {
+                  "type": "boolean",
+                  "description": "True to mark the version as a favorite on the page."
                 }
               }
             },
