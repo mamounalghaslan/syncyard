@@ -32,7 +32,7 @@ class App:
         self._ready = ""  # the ID of the run that has finished loading
         self._exited: Unit | None = None  # a run that ended before it was ready
         self._notice: str | None = None
-        self._scan = scanner.Scan([], 0, 0, None)
+        self._scan = scanner.Scan([], 0, 0)
         self._gpu: tuple[float, tuple[int, int] | None] = (-GPU_EVERY, None)
         self._version_texts: dict[tuple, str] = {}
         self._revision, self._shown = time.time_ns() // 1_000_000, None  # higher than before a restart, so the page notices
@@ -98,6 +98,8 @@ class App:
         saved = self._version(model, version, data)
         command = build(data, model, saved["runtime"], saved["settings"], saved.get("extraArguments", []))
         if not os.path.exists(self._path(data, model)):
+            if (folder := self._folder(data, model)) in self._scan.errors:
+                raise Refused(f"{model}'s folder isn't connected: {folder}")
             raise Refused(f"{model}'s file is missing: {data['models'][model]['file']}")
         if not find_program(command.argv[0]):
             raise Refused(f"{command.argv[0]} wasn't found. Check the program on the Runtimes page.")
@@ -225,7 +227,7 @@ class App:
             return self._revision
 
     def overview(self) -> dict:
-        data, found = self.store.data, {m.file: m for m in self._scan.models}
+        data, found = self.store.data, {scanner.real(m.file): m for m in self._scan.models}
         try:
             entries, error = self.pi.entries(), None
         except HarnessError as e:
@@ -236,10 +238,10 @@ class App:
         for name, entry in data["models"].items():
             if entry.get("hidden"):
                 continue
-            path, seen = self._path(data, name), found.get(entry["file"])
-            size = self._size(path)
+            size, seen, folder = self._size(self._path(data, name)), found.get(scanner.real(entry["file"])), self._folder(data, name)
             models.append({
                 "name": name, "title": entry.get("title") or name, "file": entry["file"], "missing": size is None,
+                "folder": folder, "away": size is None and folder in self._scan.errors,
                 "size": seen.size if seen else size or 0,
                 "new": "current" not in entry, "thinking": entry.get("thinking", False), "companions": entry.get("companions", {}),
                 "runtimes": scanner.openers(Path(entry["file"]), data["runtimes"]), "current": entry.get("current"),
@@ -255,7 +257,8 @@ class App:
                   "differences": [], "note": "", "isDefault": False} for name in linked if name not in by_name and not error]}
         runtimes = {name: r | {"program": self._lead_text(r["command"]), "programFound": bool(find_program(home(r["command"][0]))),
                                "versionText": self._version_text(r)} for name, r in data["runtimes"].items()}
-        return {"configFile": str(self.store.path), "modelDirectory": data["modelDirectory"], "directoryError": self._scan.error,
+        return {"configFile": str(self.store.path),
+                "modelDirectories": [{"path": path, "error": self._scan.errors.get(path, "")} for path in data["modelDirectories"]],
                 "unopened": self._scan.unopened, "downloading": self._scan.downloading, "runtimes": runtimes, "models": models,
                 "harnesses": {"pi": pi}}
 
@@ -435,13 +438,17 @@ class App:
                                       "ready": ready.strip() or "/health", "page": "/", "settings": {}}
         self.rescan()
 
-    def set_model_directory(self, path: str) -> None:
-        if path.strip() and not Path(home(path.strip())).is_absolute():
+    def add_model_directory(self, path: str) -> None:
+        path = path.strip()
+        if path and not Path(home(path)).is_absolute():
             raise Refused("Write the full path, starting with / or ~/.")
-        if not path.strip() or not Path(home(path.strip())).is_dir():
-            raise Refused(f"{path.strip() or 'That'} isn't a directory on this PC.")
+        if not path or not Path(home(path)).is_dir():
+            raise Refused(f"{path or 'That'} isn't a directory on this PC.")
+        path = path.rstrip("/") or "/"
         with self._edit() as data:
-            data["modelDirectory"] = path.strip()
+            if scanner.real(path) in map(scanner.real, data["modelDirectories"]):
+                raise Refused(f"{path} is already one of your model directories.")
+            data["modelDirectories"].append(path)
         self.rescan()
 
     def restore_config(self) -> None:
@@ -449,9 +456,7 @@ class App:
 
     def rescan(self) -> None:
         data = self.store.data
-        if not data["modelDirectory"]:
-            return
-        found = scanner.scan(Path(home(data["modelDirectory"])), data["runtimes"], time.time())
+        found = scanner.scan_all(data["modelDirectories"], data["runtimes"], time.time())
         if found != self._scan:
             self._scan = found
         if not self.store.error and scanner.adopt(copy.deepcopy(data), found):
@@ -472,4 +477,10 @@ class App:
 
     @staticmethod
     def _path(data: dict, model: str) -> Path:
-        return Path(home(data["modelDirectory"]), data["models"][model]["file"])
+        return Path(home(data["models"][model]["file"]))
+
+    def _folder(self, data: dict, model: str) -> str:
+        """The listed folder the model's file is under, as written, or nothing. The innermost one, if one is inside another."""
+        file = self._path(data, model)
+        around = [folder for folder in data["modelDirectories"] if file.is_relative_to(home(folder))]
+        return max(around, key=lambda folder: len(Path(home(folder)).parts), default="")

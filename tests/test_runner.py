@@ -40,9 +40,9 @@ def test_environment_is_passed(runner, config):
 
 def test_odd_characters_pass_through(runner, config):
     name = 'Größe "x" $HOME 100% %h'
-    file = Path(config["modelDirectory"], name + ".fake")
+    file = Path(config["modelDirectories"][0], name + ".fake")
     file.touch()
-    config["models"]["a"]["file"] = file.name
+    config["models"]["a"]["file"] = str(file)
     runner.start(build(config, "a", "fake", {}, []), "a", name, "fake")
     assert runner.status().version == name
     wait(lambda: f"file: {file}" in runner.log(runner.status().invocation))

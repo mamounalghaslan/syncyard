@@ -97,7 +97,7 @@ def test_fields_come_from_the_description(page, web):
 
 def test_images_are_offered_only_with_an_image_file(page, web):
     expect(page.locator("#f-images option")).to_have_text(["default", "off"])
-    change(web, lambda d: d["models"]["a"]["companions"].update(mmproj="b.fake"))
+    change(web, lambda d: d["models"]["a"]["companions"].update(mmproj=d["models"]["b"]["file"]))
     expect(page.locator("#f-images option")).to_have_text(["default", "off", "on"])
 
 
@@ -243,7 +243,7 @@ def test_broken_setup_file(page, web):
 
 
 def test_new_and_missing_files(page, web):
-    folder = Path(web.app.store.data["modelDirectory"])
+    folder = Path(web.app.store.data["modelDirectories"][0])
     (folder / "fresh-one.fake").touch()
     os.utime(folder / "fresh-one.fake", (time.time() - 60,) * 2)
     (folder / "b.fake").unlink()
@@ -252,6 +252,16 @@ def test_new_and_missing_files(page, web):
     expect(page.locator("#list button", has_text=re.compile("^B"))).to_contain_text("file missing")
     page.locator("#list button", has_text=re.compile("^B")).click()
     expect(page.locator("#start")).to_be_disabled()
+
+
+def test_every_folder_is_named(page, web, tmp_path):
+    folder, gone = web.app.store.data["modelDirectories"][0], str(tmp_path / "gone")
+    expect(page.locator("#path")).to_have_text(f"{folder}/a.fake")
+    change(web, lambda d: d["modelDirectories"].append(gone))
+    expect(page.locator("#found")).to_contain_text(f"Models in {folder}, {gone}.")
+    page.reload()
+    expect(page.locator("#notice")).to_contain_text(f"{gone}: The model directory can't be read")
+    expect(page.locator("#list button")).to_have_count(2)
 
 
 def test_edits_on_disk_leave_typing_alone(page, web):
@@ -401,7 +411,7 @@ def test_leaving_runtimes_asks(page):
 
 
 def test_add_runtime(page, web):
-    file = Path(web.app.store.data["modelDirectory"]) / "song.tune"
+    file = Path(web.app.store.data["modelDirectories"][0]) / "song.tune"
     file.touch()
     os.utime(file, (time.time() - 60,) * 2)
     button(page, "Runtimes", "#tabs").click()
@@ -429,10 +439,10 @@ def test_about(page, web):
 
 def test_first_run(browser, web, tmp_path):
     def empty(data):
-        data["modelDirectory"], data["models"] = "", {}
+        data["modelDirectories"], data["models"] = [], {}
     change(web, empty)
     web.app.store.refresh()
-    web.app._scan = type(web.app._scan)([], 0, 0, None)
+    web.app._scan = type(web.app._scan)([], 0, 0)
     page = browser.new_page()
     page.goto(f"http://127.0.0.1:{web.server_address[1]}/")
     expect(page.locator("#askTitle")).to_have_text("Where are your models?")

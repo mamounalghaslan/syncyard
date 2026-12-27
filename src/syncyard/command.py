@@ -100,11 +100,10 @@ def build(config: dict, model: str, runtime: str, settings: dict, extra: list[st
     for key, problem in errors(config, model, runtime, settings, extra).items():
         label = described["settings"].get(key, {}).get("label", "Extra arguments" if key == "extraArguments" else key)
         raise CommandError(f"{label}: {problem}")
-    folder = Path(home(config["modelDirectory"]))
-    file = folder / entry["file"]
+    file = Path(home(entry["file"]))
     image = entry.get("companions", {}).get("mmproj")
     places = {"file": str(file), "folder": str(file.parent), "name": model, "port": str(described["port"]),
-              "mmproj": str(folder / image) if image else ""}
+              "mmproj": str(Path(home(image))) if image else ""}
 
     def fill(item: str, **more: str) -> str:
         return re.sub(r"\{(\w+)\}", lambda m: (places | more).get(m[1], m[0]), item)

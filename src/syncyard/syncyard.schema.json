@@ -5,7 +5,7 @@
   "description": "Editing this file never starts or stops a model and never writes to a harness.",
   "required": [
     "schemaVersion",
-    "modelDirectory",
+    "modelDirectories",
     "runtimes",
     "models",
     "harnesses"
@@ -16,12 +16,16 @@
       "description": "Where this schema is, for editors."
     },
     "schemaVersion": {
-      "const": 1,
+      "const": 2,
       "description": "The version of this format."
     },
-    "modelDirectory": {
-      "type": "string",
-      "description": "The one directory that holds all models, as a full path. Subfolders are fine."
+    "modelDirectories": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "uniqueItems": true,
+      "description": "The directories that hold your models, as full paths. Subfolders are fine."
     },
     "runtimes": {
       "type": "object",
@@ -179,11 +183,11 @@
           },
           "file": {
             "type": "string",
-            "description": "Path inside the model directory."
+            "description": "The model's file, as a full path."
           },
           "companions": {
             "type": "object",
-            "description": "Other files the model needs.",
+            "description": "Other files the model needs, as full paths.",
             "properties": {
               "mmproj": {
                 "type": "string",

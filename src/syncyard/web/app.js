@@ -64,8 +64,8 @@ export async function askText(title, label, value, use, text = "") {
   }
 }
 
-export const chooseDirectory = () => askText("Where are your models?", "Use this directory", data.modelDirectory, path => api("model-directory", { path }),
-  "One directory for all of them; subfolders are fine. Syncyard never changes anything in it.").then(refresh)
+export const chooseDirectory = () => askText("Where are your models?", "Use this directory", "", path => api("model-directories/add", { path }),
+  "Write the full path of a directory; subfolders are fine. Syncyard never changes anything in it.").then(refresh)
 
 // Do something the user asked for, show why if it fails, then show how things are now
 export async function act(action) {
@@ -117,7 +117,7 @@ function draw() {
 const RESTORE = "This replaces your setup file with the last one that worked. The broken one is kept in Syncyard's backups."
 
 function drawNotice(offline) {
-  const box = $("notice"), buttons = []
+  const box = $("notice"), buttons = [], unread = data?.modelDirectories.find(d => d.error)
   let text = ""
   if (offline) text = offline
   else if (state.configError) {
@@ -126,9 +126,9 @@ function drawNotice(offline) {
     const b = el("button", "Restore last good file")
     b.onclick = async () => await ask("Restore the last good file?", RESTORE, [["ok", "Restore", "primary"], ["stay", "Cancel"]]) === "ok" && act(() => api("config/restore", {}))
     if (state.canRestore) buttons.push(b)
-  } else if (data?.directoryError) {
-    text = data.directoryError
-    const b = el("button", "Choose another")
+  } else if (unread) {
+    text = `${unread.path}: ${unread.error}`
+    const b = el("button", "Add another")
     b.onclick = chooseDirectory
     buttons.push(b)
   }
@@ -203,7 +203,7 @@ async function look(mine) {
 
 function begin() {
   setPage(page)
-  if (!data.modelDirectory && !state.configError) chooseDirectory()
+  if (!data.modelDirectories.length && !state.configError) chooseDirectory()
 }
 
 async function follow() {

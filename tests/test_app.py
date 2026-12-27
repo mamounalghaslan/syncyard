@@ -114,7 +114,7 @@ def test_missing_program_leaves_the_running_model(app):
 
 
 def test_missing_file_is_refused(app):
-    Path(app.store.data["modelDirectory"], "a.fake").unlink()
+    Path(app.store.data["modelDirectories"][0], "a.fake").unlink()
     with pytest.raises(Refused, match="file is missing"):
         app.start("a", "First")
 
@@ -352,7 +352,7 @@ def test_version_text(app):
 
 
 def test_new_missing_and_hidden_models(app):
-    folder = Path(app.store.data["modelDirectory"])
+    folder = Path(app.store.data["modelDirectories"][0])
     (folder / "a.fake").unlink()
     (folder / "fresh.fake").touch()
     os.utime(folder / "fresh.fake", (1, 1))
@@ -369,19 +369,84 @@ def test_new_missing_and_hidden_models(app):
 
 def test_unreadable_directory_keeps_everything(app):
     before = app.store.path.read_text()
-    edit(app, lambda d: d.update(modelDirectory="/no/such/place"))
+    edit(app, lambda d: d.update(modelDirectories=["/no/such/place"]))
     app.rescan()
-    assert app.overview()["directoryError"] and len(app.overview()["models"]) == 2 and before
+    shown = app.overview()
+    assert [d["path"] for d in shown["modelDirectories"]] == ["/no/such/place"] and shown["modelDirectories"][0]["error"]
+    assert len(shown["models"]) == 2 and before
 
 
-def test_set_model_directory(app, tmp_path):
-    with pytest.raises(Refused, match="isn't a directory"):
-        app.set_model_directory(str(tmp_path / "gone"))
+def test_add_model_directory(app, tmp_path):
+    first = app.store.data["modelDirectories"][0]
+    for missing in (str(tmp_path / "gone"), " "):
+        with pytest.raises(Refused, match="isn't a directory"):
+            app.add_model_directory(missing)
     (tmp_path / "other").mkdir()
     (tmp_path / "other/c.fake").touch()
     os.utime(tmp_path / "other/c.fake", (1, 1))
-    app.set_model_directory(str(tmp_path / "other"))
-    assert model(app, "c")["new"]
+    app.add_model_directory(f" {tmp_path}/other/ ")
+    assert app.store.data["modelDirectories"] == [first, str(tmp_path / "other")]
+    c = model(app, "c")
+    assert c["new"] and (c["file"], c["folder"]) == (f"{tmp_path}/other/c.fake", str(tmp_path / "other"))
+    (tmp_path / "link").symlink_to(tmp_path / "other")
+    for listed in ("other", "other/", "link"):
+        with pytest.raises(Refused, match="already"):
+            app.add_model_directory(f"{tmp_path}/{listed}")
+    assert len(app.store.data["modelDirectories"]) == 2
+
+
+def test_a_folder_that_goes_away_keeps_its_models(app, tmp_path):
+    second = tmp_path / "second"
+    second.mkdir()
+    (second / "c.fake").touch()
+    old(second / "c.fake")
+    app.add_model_directory(str(second))
+    saved = app.store.path.read_text()
+    second.rename(tmp_path / "unplugged")
+    app.rescan()
+    shown = app.overview()
+    assert [d["error"] != "" for d in shown["modelDirectories"]] == [False, True]
+    c = model(app, "c")
+    assert c["missing"] and c["away"] and c["folder"] == str(second) and not model(app, "a")["away"]
+    assert app.store.path.read_text() == saved
+    with pytest.raises(Refused, match="isn't connected"):
+        app.start("c", "Starting settings")
+    (tmp_path / "unplugged").rename(second)
+    app.rescan()
+    assert not model(app, "c")["missing"] and len(app.store.data["models"]) == 3
+
+
+def test_a_running_model_outlives_its_folder(app, tmp_path):
+    app.start("a", "First")
+    settle(app)
+    Path(app.store.data["modelDirectories"][0]).rename(tmp_path / "unplugged")
+    app.rescan()
+    app.tick()
+    assert model(app, "a")["away"]
+    assert (app.state()["state"], app.state()["model"]) == ("running", "a")
+
+
+def test_a_file_found_under_another_name_is_not_adopted_twice(app, tmp_path):
+    folder = Path(app.store.data["modelDirectories"][0])
+    (tmp_path / "link").symlink_to(folder)
+    edit(app, lambda d: d["models"]["a"].update(file=f"{tmp_path}/link/a.fake"))
+    old(folder / "a.fake")
+    old(folder / "b.fake")
+    app.rescan()
+    assert len(app._scan.models) == 2
+    assert len(app.store.data["models"]) == 2
+
+
+def test_the_folder_a_model_is_in(app):
+    folder = app.store.data["modelDirectories"][0]
+
+    def change(d):
+        d["modelDirectories"] = [folder, f"{folder}/sub/"]
+        d["models"]["b"]["file"] = f"{folder}/sub/b.fake"
+        d["models"]["c"] = d["models"]["a"] | {"file": f"{folder}-2/c.fake"}
+    edit(app, change)
+    assert [model(app, name)["folder"] for name in "abc"] == [folder, f"{folder}/sub/", ""]
+    assert model(app, "c")["missing"] and not model(app, "c")["away"]
 
 
 def test_revision_follows_pi(app):
@@ -421,7 +486,7 @@ def test_edit_while_loading_stays_out_of_pi(app):
 
 
 def test_own_context_survives_a_restart(app):
-    file = Path(app.store.data["modelDirectory"], "big.gguf")
+    file = Path(app.store.data["modelDirectories"][0], "big.gguf")
     gguf(file, **{"general.type": "model", "tokenizer.chat_template": "x", "general.architecture": "q", "q.context_length": 262144})
     old(file)
     edit(app, lambda d: d["runtimes"]["fake"]["opens"].append("*.gguf"))
@@ -436,7 +501,7 @@ def test_own_context_survives_a_restart(app):
 
 
 def test_start_looks_for_files_first(app):
-    file = Path(app.store.data["modelDirectory"], "c.fake")
+    file = Path(app.store.data["modelDirectories"][0], "c.fake")
     file.touch()
     old(file)
     app.start("a", "First")
@@ -444,20 +509,20 @@ def test_start_looks_for_files_first(app):
 
 
 def test_directory_without_access(app):
-    directory = Path(app.store.data["modelDirectory"])
+    directory = Path(app.store.data["modelDirectories"][0])
     directory.chmod(0)
     try:
         app.rescan()
         shown = app.overview()
-        with pytest.raises(Refused, match="file is missing"):
+        with pytest.raises(Refused, match="isn't connected"):
             app.start("a", "First")
     finally:
         directory.chmod(0o755)
-    assert "can't be read" in shown["directoryError"] and all(m["missing"] for m in shown["models"])
+    assert "can't be read" in shown["modelDirectories"][0]["error"] and all(m["missing"] and m["away"] for m in shown["models"])
 
 
 def test_image_file_that_arrives_later(app):
-    folder = Path(app.store.data["modelDirectory"], "m")
+    folder = Path(app.store.data["modelDirectories"][0], "m")
     edit(app, lambda d: d["runtimes"]["fake"]["opens"].append("*.gguf"))
     gguf(folder / "big.gguf", **{"general.type": "model", "tokenizer.chat_template": "x"})
     old(folder / "big.gguf")
@@ -466,15 +531,15 @@ def test_image_file_that_arrives_later(app):
     gguf(folder / "mmproj.gguf", **{"general.type": "mmproj"})
     old(folder / "mmproj.gguf")
     app.rescan()
-    assert model(app, "big")["companions"] == {"mmproj": "m/mmproj.gguf"}
-    edit(app, lambda d: d["models"]["big"]["companions"].update(mmproj="other.gguf"))
+    assert model(app, "big")["companions"] == {"mmproj": f"{folder}/mmproj.gguf"}
+    edit(app, lambda d: d["models"]["big"]["companions"].update(mmproj="/m/other.gguf"))
     app.rescan()
-    assert model(app, "big")["companions"] == {"mmproj": "other.gguf"}
+    assert model(app, "big")["companions"] == {"mmproj": "/m/other.gguf"}
 
 
 def test_default_that_does_not_fit_a_new_model(app):
     edit(app, lambda d: d["runtimes"]["fake"]["settings"]["images"].update(default="on"))
-    file = Path(app.store.data["modelDirectory"], "c.fake")
+    file = Path(app.store.data["modelDirectories"][0], "c.fake")
     file.touch()
     old(file)
     app.rescan()
@@ -558,8 +623,8 @@ def test_an_odd_pi_entry_is_shown(app, entry):
 
 
 def test_pi_is_told_the_levels_of_the_model_file(app):
-    gguf(Path(app.store.data["modelDirectory"]) / "t.gguf", **{"tokenizer.chat_template": "{{ enable_thinking }}{% if reasoning_effort not in ('low', 'high') %}"})
-    edit(app, lambda d: d["models"]["a"].update(file="t.gguf", thinking=True))
+    gguf(Path(app.store.data["modelDirectories"][0]) / "t.gguf", **{"tokenizer.chat_template": "{{ enable_thinking }}{% if reasoning_effort not in ('low', 'high') %}"})
+    edit(app, lambda d: d["models"]["a"].update(file=d["modelDirectories"][0] + "/t.gguf", thinking=True))
     app.harness_put("a")
     provider = next(iter(json.loads(Path(app.store.data["harnesses"]["pi"]["file"]).read_text())["providers"].values()))
     assert provider["models"][0]["thinkingLevelMap"] == {"off": "none", "minimal": None, "low": "low", "medium": None, "high": "high"}
@@ -747,7 +812,8 @@ def test_revision_notices_an_installed_program_and_a_restart(app, tmp_path):
     assert again(app).state()["revision"] > later
 
 
-def test_relative_model_directory(app, tmp_path, monkeypatch):
+def test_add_a_relative_model_directory(app, tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
-    with pytest.raises(Refused, match="full path"):
-        app.set_model_directory("models")
+    for path in ("models", "~nosuchuser/models"):
+        with pytest.raises(Refused, match="full path"):
+            app.add_model_directory(path)

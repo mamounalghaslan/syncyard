@@ -110,7 +110,7 @@ function draw() {
   base = values(open())
   form = { ...base, ...Object.fromEntries(typing) }
   $("title").textContent = model().title
-  $("path").textContent = `${data.modelDirectory.replace(/\/$/, "")}/${model().file}`
+  $("path").textContent = model().file
   drawFiles(); drawFields(); drawVersions(); drawHarness(); mark(); check()
 }
 
@@ -147,13 +147,13 @@ function drawList() {
     return b
   }))
   if (!some.length) $("list").append(el("span", data.models.length ? "No model matches." : "No models yet.", "dim"))
-  if (!data.modelDirectory) {
-    const b = el("button", "Choose the model directory")
+  if (!data.modelDirectories.length) {
+    const b = el("button", "Choose a model directory")
     b.onclick = chooseDirectory
     $("list").replaceChildren(b)
   }
   const more = [data.downloading && `${data.downloading} still downloading.`, data.unopened && `${data.unopened} other files there aren't models your runtimes can open.`]
-  $("found").textContent = data.modelDirectory ? [`Models in ${data.modelDirectory}.`, ...more.filter(Boolean)].join(" ") : ""
+  $("found").textContent = data.modelDirectories.length ? [`Models in ${data.modelDirectories.map(d => d.path).join(", ")}.`, ...more.filter(Boolean)].join(" ") : ""
 }
 
 function drawFiles() {

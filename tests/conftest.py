@@ -43,12 +43,12 @@ def config(tmp_path) -> dict:
         (models / name).touch()
 
     def model(name: str) -> dict:
-        return {"title": name.upper(), "file": f"{name}.fake", "companions": {}, "thinking": False,
+        return {"title": name.upper(), "file": f"{models}/{name}.fake", "companions": {}, "thinking": False,
                 "versions": [{"name": "First", "runtime": "fake", "settings": {"context": 2048}, "extraArguments": []}]}
 
     return {
-        "schemaVersion": 1,
-        "modelDirectory": str(models),
+        "schemaVersion": 2,
+        "modelDirectories": [str(models)],
         "runtimes": {"fake": {
             "command": [sys.executable, FAKE_SERVER, "--file", "{file}", "--name", "{name}", "--port", "{port}"],
             "environment": {}, "port": free_port(), "opens": ["*.fake"], "ready": "/health", "page": "/",

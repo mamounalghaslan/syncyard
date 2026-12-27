@@ -6,7 +6,7 @@ from fnmatch import fnmatch
 from pathlib import Path
 
 from . import gguf
-from .command import errors
+from .command import errors, home
 
 WEIGHTS = (".gguf", ".safetensors", ".onnx", ".pt", ".pth", ".ckpt", ".bin")
 UNFINISHED = (".incomplete", ".part", ".crdownload")
@@ -44,7 +44,6 @@ class Scan:
     models: list[Found]
     downloading: int
     unopened: int
-    error: str | None
     errors: dict[str, str] = field(default_factory=dict)  # by folder, for those that can't be read
 
 
@@ -104,6 +103,11 @@ def _image_for(model: Path, models: list[Path], images: list[Path], settled: boo
     return images[0] if alone else None
 
 
+def real(file: str) -> str:
+    """Where a file really is, whatever links its path goes through."""
+    return os.path.realpath(home(file))
+
+
 def scan(directory: Path, runtimes: dict, now: float) -> Scan:
     return _scan(directory, runtimes, now)[0]
 
@@ -113,24 +117,23 @@ def scan_all(directories: list[str], runtimes: dict, now: float) -> Scan:
     models, errors, images = [], {}, {}
     listed, downloading, unopened = set(), set(), set()
     for written in directories:
-        found, arriving, unused = _scan(Path(written).expanduser(), runtimes, now)
-        if found.error:
-            errors[written] = found.error
+        found, arriving, unused = _scan(Path(home(written)), runtimes, now)
+        for problem in found.errors.values():
+            errors[written] = problem
         downloading.update(map(os.path.realpath, arriving))
         unopened.update(map(os.path.realpath, unused))
         top = written.rstrip("/")
         for model in found.models:
             file = f"{top}/{model.file}"
-            real = os.path.realpath(os.path.expanduser(file))
-            if real in listed:
+            if real(file) in listed:
                 continue
-            listed.add(real)
+            listed.add(real(file))
             companions = {}
             for key, inside in model.companions.items():
                 image = f"{top}/{inside}"
-                companions[key] = images.setdefault(os.path.realpath(os.path.expanduser(image)), image)
+                companions[key] = images.setdefault(real(image), image)
             models.append(replace(model, file=file, companions=companions))
-    return Scan(models, len(downloading), len(unopened), None, errors)
+    return Scan(models, len(downloading), len(unopened), errors)
 
 
 def _scan(directory: Path, runtimes: dict, now: float) -> tuple[Scan, set[Path], list[Path]]:
@@ -138,7 +141,7 @@ def _scan(directory: Path, runtimes: dict, now: float) -> tuple[Scan, set[Path],
     try:
         os.listdir(directory)
     except OSError as e:
-        return Scan([], 0, 0, f"The model directory can't be read: {e.strerror}"), set(), []
+        return Scan([], 0, 0, {str(directory): f"The model directory can't be read: {e.strerror}"}), set(), []
     files, unnamed = _files(directory)
     downloading = {p for p, s in files.items() if p.suffix in UNFINISHED or 0 <= now - s.st_mtime < SETTLED}
     downloading = {p for p in downloading if p.suffix in UNFINISHED + WEIGHTS or openers(p, runtimes)}
@@ -188,7 +191,7 @@ def _scan(directory: Path, runtimes: dict, now: float) -> tuple[Scan, set[Path],
     unopened = [p for p in files if p.suffix in WEIGHTS and p not in used and p not in downloading
                 and not (PART.search(p.stem) and any(p.parent == d.parent for d in downloading))]
     unopened += unnamed
-    return Scan(models, len(downloading), len(unopened), None), downloading, unopened
+    return Scan(models, len(downloading), len(unopened)), downloading, unopened
 
 
 def openers(path: Path, runtimes: dict) -> list[str]:
@@ -233,14 +236,15 @@ def thinking(path: Path) -> Thinking | None:
 
 def adopt(data: dict, found: Scan) -> bool:
     """Give every new file an entry, and known ones an image file that arrived later. Entries are never removed."""
-    changed = False
+    changed, scanned = False, {real(model.file): model for model in found.models}
+    known = {real(entry["file"]) for entry in data["models"].values()}
     for entry in data["models"].values():
-        image = next((m.companions["mmproj"] for m in found.models if m.file == entry["file"] and m.companions), None)
+        model = scanned.get(real(entry["file"]))
+        image = model.companions.get("mmproj") if model else None
         if image and "mmproj" not in entry.get("companions", {}):
             entry.setdefault("companions", {})["mmproj"] = image
             changed = True
-    known = {model["file"] for model in data["models"].values()}
-    new = [model for model in found.models if model.file not in known]
+    new = [model for place, model in scanned.items() if place not in known]
     for model in new:
         name, n = model.name, 1
         while name in data["models"]:

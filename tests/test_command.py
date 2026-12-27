@@ -6,7 +6,7 @@ from syncyard.command import CommandError, build, errors, shipped
 def test_settings_become_arguments(config):
     c = build(config, "a", "fake", {"context": 4096}, ["--note", "0"])
     assert c.argv[-4:] == ["--context", "4096", "--note", "0"]
-    assert c.argv[c.argv.index("--file") + 1] == config["modelDirectory"] + "/a.fake"
+    assert c.argv[c.argv.index("--file") + 1] == config["modelDirectories"][0] + "/a.fake"
     assert c.argv[c.argv.index("--name") + 1] == "a"
 
 
@@ -15,17 +15,19 @@ def test_empty_setting_adds_nothing(config):
 
 
 def test_choice_with_its_own_arguments(config):
-    config["models"]["a"]["companions"] = {"mmproj": "eye.gguf"}
+    config["models"]["a"]["companions"] = {"mmproj": "/else/where/eye.gguf"}
     c = build(config, "a", "fake", {"images": "on"}, [])
-    assert c.argv[-2:] == ["--file", config["modelDirectory"] + "/eye.gguf"]
+    assert c.argv[-2:] == ["--file", "/else/where/eye.gguf"]
     assert build(config, "a", "fake", {"images": "off"}, []).argv[-2:] != c.argv[-2:]
 
 
 def test_folder_and_home(config, monkeypatch):
     monkeypatch.setenv("HOME", "/h")
-    config["runtimes"]["fake"] |= {"command": ["~/x", "{folder}"], "environment": {"P": "~/lib"}}
-    c = build(config, "a", "fake", {}, [])
-    assert c.argv == ["/h/x", config["modelDirectory"]] and c.environment == {"P": "/h/lib"}
+    config["runtimes"]["fake"] |= {"command": ["~/x", "{folder}", "{file}"], "environment": {"P": "~/lib"}}
+    config["runtimes"]["fake"]["settings"]["images"]["choices"]["on"] = ["{mmproj}"]
+    config["models"]["a"] |= {"file": "~/m/sub/a.fake", "companions": {"mmproj": "~/m/eye.gguf"}}
+    c = build(config, "a", "fake", {"images": "on"}, [])
+    assert c.argv == ["/h/x", "/h/m/sub", "/h/m/sub/a.fake", "/h/m/eye.gguf"] and c.environment == {"P": "/h/lib"}
 
 
 @pytest.mark.parametrize("value,message", [
@@ -70,8 +72,8 @@ def test_digest_changes_with_settings(config):
 def test_shipped_descriptions_build():
     assert list(shipped()) == ["llama.cpp", "basalt"]
     for name, r in shipped().items():
-        cfg = {"modelDirectory": "/m", "runtimes": {name: r},
-               "models": {"x": {"file": "x", "companions": {"mmproj": "p"}, "versions": []}}}
+        cfg = {"modelDirectories": ["/m"], "runtimes": {name: r},
+               "models": {"x": {"file": "/m/x", "companions": {"mmproj": "/m/p"}, "versions": []}}}
         settings = {k: s["default"] for k, s in r["settings"].items() if "default" in s}
         assert errors(cfg, "x", name, settings, []) == {}
         assert "32768" in build(cfg, "x", name, settings, []).argv

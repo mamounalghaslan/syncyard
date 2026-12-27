@@ -131,12 +131,12 @@ def test_names(models):
 def test_missing_directory_changes_nothing(config, tmp_path):
     before = copy.deepcopy(config)
     s = scan(tmp_path / "gone", config["runtimes"], NOW)
-    assert s.error and s.models == [] and adopt(config, s) is False and config == before
+    assert list(s.errors) == [str(tmp_path / "gone")] and s.models == [] and adopt(config, s) is False and config == before
 
 
 def test_adopt(config):
-    new = Found("new.fake", 1, "New", "a", ["fake"], {}, True, 1024)
-    s = Scan([new], 0, 0, None)
+    new = Found("/m/new.fake", 1, "New", "a", ["fake"], {}, True, 1024)
+    s = Scan([new], 0, 0)
     assert adopt(config, s) and adopt(config, s) is False
     e = config["models"]["a-2"]
     assert "current" not in e and e["thinking"] is True and e["title"] == "New" and check(config) == []
@@ -145,8 +145,19 @@ def test_adopt(config):
 
 
 def test_adopt_keeps_the_default_context_of_a_large_model(config):
-    adopt(config, Scan([Found("n.fake", 1, "N", "n", ["fake"], {}, True, 10**6)], 0, 0, None))
+    adopt(config, Scan([Found("/m/n.fake", 1, "N", "n", ["fake"], {}, True, 10**6)], 0, 0))
     assert config["models"]["n"]["versions"][0]["settings"]["context"] == 2048
+
+
+def test_adopt_knows_a_file_through_a_link(config, tmp_path):
+    models = Path(config["modelDirectories"][0])
+    (tmp_path / "link").symlink_to(models)
+    config["models"]["a"]["file"] = f"{tmp_path}/link/a.fake"
+    del config["models"]["a"]["companions"]
+    s = Scan([Found(f"{models}/a.fake", 1, "A", "a", ["fake"], {"mmproj": f"{models}/eye.gguf"}, True, None)], 0, 0)
+    assert adopt(config, s) and list(config["models"]) == ["a", "b"]
+    assert config["models"]["a"]["companions"] == {"mmproj": f"{models}/eye.gguf"}
+    assert config["models"]["a"]["file"] == f"{tmp_path}/link/a.fake" and adopt(config, s) is False
 
 
 @pytest.mark.parametrize("template, how", [
@@ -261,6 +272,12 @@ def test_a_folder_that_is_not_there_costs_only_itself(tmp_path):
     gone = str(tmp_path / "gone")
     s = scan_all([gone, str(tmp_path / "a")], RUNTIMES, NOW)
     assert len(s.models) == 1 and list(s.errors) == [gone] and "can't be read" in s.errors[gone]
+
+
+def test_a_home_nobody_has_costs_only_itself(tmp_path):
+    gguf(tmp_path / "a" / "one.gguf", **MODEL)
+    s = scan_all(["~nosuchuser/x", str(tmp_path / "a")], RUNTIMES, NOW)
+    assert len(s.models) == 1 and list(s.errors) == ["~nosuchuser/x"]
 
 
 def test_a_file_reached_twice_is_one_model(tmp_path):

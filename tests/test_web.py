@@ -83,7 +83,7 @@ def test_start_follows_to_running_without_help(web):
     assert json.loads(ask(web, "GET", "/api/state").text)["state"] == "off"
 
 
-def test_every_action_is_reachable(web):
+def test_every_action_is_reachable(web, tmp_path):
     common = {"model": "a", "runtime": "fake", "settings": {"context": 4096}, "extra": ""}
     assert json.loads(post(web, "/api/preview", common).text)["errors"] == {}
     assert json.loads(post(web, "/api/versions", common | {"name": "Big"}).text) == {"name": "Big"}
@@ -91,7 +91,8 @@ def test_every_action_is_reachable(web):
     port = web.app.store.data["runtimes"]["fake"]["port"]
     assert post(web, "/api/runtimes", {"name": "fake", "program": "x", "port": port}).status == 200
     assert post(web, "/api/runtimes/add", {"name": "n", "command": "x {file}", "port": port + 1, "opens": "*.n", "ready": "/h"}).status == 200
-    assert post(web, "/api/model-directory", {"path": web.app.store.data["modelDirectory"]}).status == 200
+    (tmp_path / "more").mkdir()
+    assert post(web, "/api/model-directories/add", {"path": str(tmp_path / "more")}).status == 200
     assert post(web, "/api/config/restore", {}).status == 200
     for path, body in (("put", {"model": "a"}), ("remove", {"name": "a", "provider": "fake"}), ("update-all", {})):
         r = post(web, "/api/harness/" + path, body)

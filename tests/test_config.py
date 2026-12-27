@@ -123,8 +123,12 @@ def test_valid_config_has_no_problems(config):
     (lambda d: d["models"]["a"].update(versions=[]), "models.a.versions"),
     (lambda d: d["harnesses"]["pi"]["models"].append("gone"), "harnesses.pi.models[0]"),
     (lambda d: d["models"].update({"a b/c": d["models"]["a"]}), "models.a b/c"),
-    (lambda d: d.update(schemaVersion=2), "schemaVersion"),
-    (lambda d: d.update(modelDirectory=3), "modelDirectory"),
+    (lambda d: d.update(schemaVersion=1), "schemaVersion"),
+    (lambda d: d.update(modelDirectories="/m"), "modelDirectories"),
+    (lambda d: d.update(modelDirectories=["/m", "m"]), "modelDirectories"),
+    (lambda d: d.update(modelDirectories=["/m", "/m"]), "modelDirectories"),
+    (lambda d: d["models"]["a"].update(file="a.fake"), "models.a.file"),
+    (lambda d: d["models"]["a"].update(companions={"mmproj": "eye.gguf"}), "models.a.companions.mmproj"),
 ])
 def test_check_names_the_place(config, change, where):
     change(config)
@@ -192,14 +196,21 @@ def test_text_that_cannot_be_written_costs_no_backup(store):
     with pytest.raises(ValueError), store.edit() as data:
         data["models"]["a"]["title"] = "caf\udce9"
     assert not (store.state / "backups").exists()
-    put(store.path, json.dumps(store.data | {"modelDirectory": "/caf\udce9"}))
+    put(store.path, json.dumps(store.data | {"modelDirectories": ["/caf\udce9"]}))
     store.refresh()
     assert "can't be saved" in store.error
 
 
-@pytest.mark.parametrize("path, good", [("", True), ("/m", True), ("~/m", True), ("m", False), ("./m", False)])
-def test_model_directory_is_a_full_path(config, path, good):
-    assert (check(config | {"modelDirectory": path}) == []) is good
+@pytest.mark.parametrize("paths, good", [
+    ([], True), (["/m"], True), (["~/m"], True), (["/m", "~/m", "/m/sub"], True), ([""], False), (["m"], False), (["./m"], False),
+    (["~nosuchuser/m"], False), (["/m\0"], False), ([3], False), (["/m", "/m/"], False)])
+def test_model_directories_are_full_paths(config, paths, good):
+    assert (check(config | {"modelDirectories": paths}) == []) is good
+
+
+def test_a_companion_may_be_empty(config):
+    config["models"]["a"]["companions"] = {"mmproj": ""}
+    assert check(config) == []
 
 
 @pytest.mark.parametrize("text", ["1" + "0" * 400, "Infinity", "NaN"])
@@ -257,3 +268,59 @@ def test_upgrade_never_crashes(data):
     before = copy.deepcopy(data)
     changed = upgrade(data)
     assert changed == (isinstance(before, dict) and before.get("schemaVersion") == 1 and before.get("schemaVersion") is not True)
+
+
+def as_version_1(config: dict) -> dict:
+    folder = config["modelDirectories"][0]
+    data = {k: v for k, v in copy.deepcopy(config).items() if k != "modelDirectories"} | {"schemaVersion": 1, "modelDirectory": folder}
+    for model in data["models"].values():
+        model["file"] = model["file"].removeprefix(folder + "/")
+    return data
+
+
+def test_an_old_file_is_upgraded_once_and_backed_up(config, tmp_path):
+    path = tmp_path / "config" / "syncyard.json"
+    path.parent.mkdir()
+    before = json.dumps(as_version_1(config))
+    path.write_text(before)
+    store = Store(path, tmp_path / "state")
+    assert store.error is None and store.data == config and json.loads(path.read_text()) == config
+    backups = list((tmp_path / "state" / "backups").iterdir())
+    assert [b.read_text() for b in backups] == [before]
+    Store(path, tmp_path / "state")
+    assert len(list((tmp_path / "state" / "backups").iterdir())) == 1
+
+
+def test_an_old_file_with_a_mistake_is_left_alone(config, tmp_path):
+    path = tmp_path / "config" / "syncyard.json"
+    path.parent.mkdir()
+    before = json.dumps(as_version_1(config) | {"runtimes": 3})
+    path.write_text(before)
+    store = Store(path, tmp_path / "state")
+    assert "runtimes" in store.error and path.read_text() == before
+
+
+def test_an_old_file_that_cannot_be_written_still_works(config, tmp_path):
+    path = tmp_path / "config" / "syncyard.json"
+    path.parent.mkdir()
+    before = json.dumps(as_version_1(config))
+    path.write_text(before)
+    path.parent.chmod(0o500)
+    try:
+        store = Store(path, tmp_path / "state")
+    finally:
+        path.parent.chmod(0o700)
+    assert store.error is None and store.data == config and path.read_text() == before
+
+
+def test_an_old_last_good_copy_still_counts(config, tmp_path):
+    path = tmp_path / "config" / "syncyard.json"
+    path.parent.mkdir()
+    path.write_text("{ nope")
+    (tmp_path / "state").mkdir()
+    (tmp_path / "state" / "last-good.json").write_text(json.dumps(as_version_1(config)))
+    store = Store(path, tmp_path / "state")
+    assert "line 1" in store.error
+    assert store.restorable and store.data == config
+    store.restore()
+    assert json.loads(path.read_text()) == config

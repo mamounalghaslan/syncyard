@@ -11,11 +11,12 @@ from .command import errors, finite, home, shipped
 from .files import backup, write_atomic
 
 OWN_PORT = 9930
+FULL_PATH = "Must be a full path, starting with / or ~/"
 SCHEMA = "https://raw.githubusercontent.com/mamounalghaslan/syncyard/main/src/syncyard/syncyard.schema.json"
 
 
 def default() -> dict:
-    return {"$schema": SCHEMA, "schemaVersion": 1, "modelDirectory": "", "runtimes": shipped(), "models": {},
+    return {"$schema": SCHEMA, "schemaVersion": 2, "modelDirectories": [], "runtimes": shipped(), "models": {},
             "harnesses": {"pi": {"file": "~/.pi/agent/models.json", "models": []}}}
 
 
@@ -54,6 +55,10 @@ def upgrade(data: object) -> bool:
                 for key, file in companions.items():
                     companions[key] = _full(directory, file)
     return True
+
+
+def _is_full(path: object) -> bool:
+    return isinstance(path, str) and "\0" not in path and Path(home(path)).is_absolute()
 
 
 def _texts(value: object) -> bool:
@@ -161,8 +166,8 @@ def _model_problems(at: str, data: dict, name: str, model: object) -> Iterator[s
     if not isinstance(model, dict):
         yield f"{at}: Must be an object"
         return
-    if not isinstance(model.get("file"), str) or not model["file"]:
-        yield f"{at}.file: Must be a path inside the model directory"
+    if not _is_full(model.get("file")):
+        yield f"{at}.file: {FULL_PATH}"
     if not isinstance(model.get("title", ""), str):
         yield f"{at}.title: Must be text"
     for flag in ("thinking", "hidden"):
@@ -172,6 +177,9 @@ def _model_problems(at: str, data: dict, name: str, model: object) -> Iterator[s
     if not isinstance(companions, dict) or not all(isinstance(v, str) for v in companions.values()):
         yield f"{at}.companions: Must be an object with file paths"
         return
+    for key, file in companions.items():
+        if file and not _is_full(file):
+            yield f"{at}.companions.{key}: {FULL_PATH}"
     versions = model.get("versions")
     if not isinstance(versions, list) or not versions:
         yield f"{at}.versions: Needs at least one version"
@@ -183,17 +191,28 @@ def _model_problems(at: str, data: dict, name: str, model: object) -> Iterator[s
         yield f"{at}.current: There is no version called {model['current']!r}"
 
 
+def _directory_problem(directories: object) -> str:
+    if not isinstance(directories, list):
+        return "Must be a list of full paths"
+    seen = set()
+    for directory in directories:
+        if not _is_full(directory):
+            return FULL_PATH
+        if (path := Path(home(directory))) in seen:
+            return f"{directory} is listed twice"
+        seen.add(path)
+    return ""
+
+
 def check(data: object) -> list[str]:
     """Every problem, each starting with its place in the file."""
     if not isinstance(data, dict):
         return ["The file: Must hold one object"]
     found = []
-    if data.get("schemaVersion") != 1 or isinstance(data.get("schemaVersion"), bool):
-        found.append("schemaVersion: Must be 1")
-    if not isinstance(data.get("modelDirectory"), str):
-        found.append("modelDirectory: Must be a path")
-    elif data["modelDirectory"] and not Path(home(data["modelDirectory"])).is_absolute():
-        found.append("modelDirectory: Must be a full path, starting with / or ~/")
+    if data.get("schemaVersion") != 2:
+        found.append("schemaVersion: Must be 2")
+    if problem := _directory_problem(data.get("modelDirectories")):
+        found.append(f"modelDirectories: {problem}")
     for part in ("runtimes", "models", "harnesses"):
         if not isinstance(data.get(part), dict):
             found.append(f"{part}: Must be an object")
@@ -240,6 +259,7 @@ class Store:
     def _last_good(self) -> dict:
         try:
             data = json.loads(self._good.read_text("utf-8"))
+            upgrade(data)
             self.restorable = not check(data)
             return data if self.restorable else default()
         except (OSError, ValueError):
@@ -252,19 +272,21 @@ class Store:
         except OSError:
             return None
 
-    def _read(self) -> tuple[dict | None, str | None]:
+    def _read(self) -> tuple[dict | None, str | None, bool]:
+        """The setup, or what is wrong with it, and whether it was upgraded."""
         try:
             data = json.loads(self.path.read_text("utf-8"))
         except json.JSONDecodeError as e:
-            return None, f"line {e.lineno}, column {e.colno}: {e.msg}"
+            return None, f"line {e.lineno}, column {e.colno}: {e.msg}", False
         except (OSError, ValueError) as e:
-            return None, f"The file can't be read: {e}"
+            return None, f"The file can't be read: {e}", False
+        upgraded = upgrade(data)
         problems = check(data)
         try:
             self._text(data).encode()
         except UnicodeEncodeError:
             problems.append("The file: Has a character that can't be saved")
-        return (None, "\n".join(problems)) if problems else (data, None)
+        return (None, "\n".join(problems), False) if problems else (data, None, upgraded)
 
     def refresh(self) -> bool:
         """Pick up a change made outside the app. True if the setup or its error changed."""
@@ -273,8 +295,14 @@ class Store:
             if seen == self._seen:
                 return False
             self._seen = seen
-            data, error = self._read()
+            data, error, upgraded = self._read()
             changed = error != self.error or data is not None and data != self.data
+            if upgraded:
+                try:
+                    self._write(data)
+                    return changed
+                except OSError:
+                    pass  # it can't be saved here, and is upgraded again next time
             self.error = error
             if data is not None:
                 self.data = data

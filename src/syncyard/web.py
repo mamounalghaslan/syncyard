@@ -34,7 +34,7 @@ ACTIONS = {
     "/api/harness/update-all": ("harness_update_all", {}),
     "/api/runtimes": ("save_runtime", {"name": TEXT, "program": TEXT, "port": int}),
     "/api/runtimes/add": ("add_runtime", {"name": TEXT, "command": TEXT, "port": int, "opens": TEXT, "ready": TEXT}),
-    "/api/model-directory": ("set_model_directory", {"path": TEXT}),
+    "/api/model-directories/add": ("add_model_directory", {"path": TEXT}),
     "/api/config/restore": ("restore_config", {}),
 }
 
