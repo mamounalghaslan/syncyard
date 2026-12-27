@@ -44,7 +44,7 @@ class Wanted:
     thinking: bool
     options: dict  # from the runtime's description, for a provider that has to be created
     how: Thinking | None = None  # how its thinking is controlled, if known
-    guessed: tuple[str, ...] = ()  # values the runtime's description says nothing about: for a new entry only
+    guessed: tuple[str, ...] = ()  # values nobody can be sure of now: for a new entry only
 
 
 def _port(provider: dict) -> int | None:

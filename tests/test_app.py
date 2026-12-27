@@ -500,6 +500,26 @@ def test_own_context_survives_a_restart(app):
     assert pi(later)["big"].context == 262144
 
 
+def test_pi_keeps_the_context_of_a_model_that_is_away(app, tmp_path):
+    folder = Path(app.store.data["modelDirectories"][0])
+    gguf(folder / "big.gguf", **{"general.type": "model", "tokenizer.chat_template": "x", "general.architecture": "q", "q.context_length": 262144})
+    edit(app, lambda d: d["runtimes"]["fake"]["opens"].append("*.gguf"))
+    app.rescan()
+    app.save_version("big", "Auto", "fake", {}, "")
+    app.harness_put("big")
+    app.harness_put("a")
+    assert entry(app, "big")["state"] == "matches" and pi(app)["big"].context == 262144
+    folder.rename(tmp_path / "unplugged")
+    app.harness_update_all()  # also before a scan has noticed
+    assert pi(app)["big"].context == 262144
+    edit(app, lambda d: d["models"]["a"]["versions"][0]["settings"].update(context=4096))
+    app.rescan()
+    assert model(app, "big")["away"] and model(app, "big")["harness"]["differences"] == []
+    assert (entry(app, "big")["state"], entry(app, "a")["state"]) == ("matches", "out of date")
+    app.harness_update_all()
+    assert (pi(app)["big"].context, pi(app)["a"].context) == (262144, 4096)
+
+
 def test_start_looks_for_files_first(app):
     file = Path(app.store.data["modelDirectories"][0], "c.fake")
     file.touch()

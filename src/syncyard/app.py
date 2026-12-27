@@ -330,10 +330,14 @@ class App:
         """What a harness would be told about this version."""
         described = data["runtimes"][version["runtime"]]
         context = version["settings"].get("context")
+        guessed = {key for key in ("context", "images") if key not in described["settings"]}
         if not context:  # left to the runtime, which then uses the model's own
-            context = scanner.own_context(self._path(data, model)) or described["settings"].get("context", {}).get("default") or 32768
+            path = self._path(data, model)
+            context = scanner.own_context(path) or described["settings"].get("context", {}).get("default") or 32768
+            if not os.path.exists(path):  # such as on a drive that isn't connected: the file can't say, so what Pi has stays
+                guessed.add("context")
         return {"port": described["port"], "context": int(context), "images": version["settings"].get("images", "off") not in ("off", ""),
-                "guessed": tuple(key for key in ("context", "images") if key not in described["settings"])}
+                "guessed": tuple(sorted(guessed))}
 
     def _port(self, data: dict, model: str) -> int:
         return data["runtimes"][self._told_version(data, model)["runtime"]]["port"]
