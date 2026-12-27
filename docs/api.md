@@ -62,15 +62,15 @@ Syncyard looks at the model folders only when asked: by `/api/rescan`, and when 
 | `runtime` | The runtime's name. `""` when `off`. |
 | `port` | The model server's port. 0 when `off`. |
 | `page` | The address, on that port, of the running runtime's own page, such as `/`. |
-| `since` | When the server was started, in seconds since 1970. 0 when `off` or `outside`. |
+| `since` | When the server was started, in seconds since 1970. A number that can have a fraction. 0 when `off` or `outside`. |
 | `context` | The context of the running or loading version. 0 when nothing of Syncyard's runs, when it can't be told, or when the version was edited since it was started. A version that leaves the context empty counts the model file's own, or else a default. |
 | `older` | The server runs settings that are no longer the saved ones: the version or its runtime was edited, or the version is gone. |
 | `canRestart` | `/api/start` with this `model` and `version` would apply the saved settings (`older`) or try again (`failed`). |
 | `log` | The server's last lines, at most 20, when `failed`. Otherwise empty. |
 | `frontend` | Whether Syncyard serves its own page. `false` with `--no-page`. |
 | `gpu` | `{"used": …, "total": …}` in MiB over all NVIDIA cards, or `null`. |
-| `notice` | Something that went wrong after a start, such as Pi not being updated, or `null`. |
-| `configError` | What is wrong with the setup file, or `null`. Syncyard then uses the last one that worked. |
+| `notice` | A sentence about something Syncyard couldn't do by itself, or `null`: when a model became ready, Pi wasn't updated or the result couldn't be saved; or a rescan couldn't add new models. It stays until a model is started or stopped, or Syncyard restarts. |
+| `configError` | What is wrong with the setup file, or `null`. Syncyard then uses the last one that worked, or an empty setup with the included runtimes if none ever did. |
 | `canRestore` | There is a setup that worked, for `/api/config/restore`. |
 | `revision` | A number that changes when `/api/overview` is worth asking again. Compare it only for being the same. |
 
@@ -95,7 +95,7 @@ An example, from the test setup with a stand-in runtime called `fake`:
   "runtime": "fake",
   "port": 9933,
   "page": "/",
-  "since": 1790000000,
+  "since": 1790000000.0,
   "older": false,
   "canRestart": false,
   "log": [],
@@ -114,11 +114,11 @@ An example, from the test setup with a stand-in runtime called `fake`:
 
 ## `/api/overview`
 
-`GET`. Everything else: folders, runtimes, models and harnesses. Paths are given as the setup file writes them: full, or starting with `~/`.
+`GET`. Everything else: folders, runtimes, models and harnesses. The paths of model folders, model files, companions and `others` are given as the setup file writes them: full, or starting with `~/`. So are paths in the runtime descriptions. `harnesses.pi.file` has `~` replaced by the home folder.
 
 | Field | Meaning |
 |---|---|
-| `configFile` | Where the setup file is. |
+| `configFile` | The setup file, as `--config` gave it, so it can be relative. Without `--config` it is the usual place, as a full path. |
 | `modelDirectories` | The listed folders, each with `path` and `error`. `error` is `""`, or says why the folder couldn't be read at the last look. |
 | `unopened` | How many weight files no runtime opens. |
 | `downloading` | How many files were still arriving at the last look. |
@@ -410,7 +410,9 @@ Answers `{"name": "..."}`, the name it got. A version is never replaced: a name 
 | `name` | text | The entry's `name`. |
 | `provider` | text | The entry's `provider`. |
 
-With a provider, that entry is removed from Pi, which is backed up first. With `""`, for an entry that is `not in Pi yet`, Pi's file isn't touched and Syncyard stops looking after the model.
+With a provider, that entry is removed from Pi, which is backed up first. If it is the entry that counts for a linked model, Syncyard also stops looking after the model. Removing `another copy` leaves the model linked.
+
+With `""`, Pi's file isn't touched. For an entry that is `not in Pi yet`, Syncyard stops looking after the model; while Pi has the model, nothing changes.
 
 ## `/api/harness/update-all`
 
@@ -450,7 +452,7 @@ This doesn't change the runtime's `programs` list. Pi learns a new port when the
 
 ## `/api/model-directories/change`
 
-`POST`. Say where a folder is now, after you moved it. The paths of the models under it, and of their companion files, are rewritten. No file is touched.
+`POST`. Say where a folder is now, after you moved it. Every model file and companion file under `old` gets the new start in its path. If `old` is a listed folder, `new` takes its place in the list, or `old` is just dropped if `new` is already listed. If `old` is below a listed folder, the list stays as it is, so models moved outside every listed folder leave the overview. No file is touched.
 
 | Field | Type | |
 |---|---|---|

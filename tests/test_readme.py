@@ -15,6 +15,6 @@ def test_the_example_works(config):
 def test_the_api_document_names_every_address():
     text = (Path(__file__).parents[1] / "docs" / "api.md").read_text()
     for address, (_, fields) in {**ACTIONS, "/api/state": ("", {}), "/api/overview": ("", {})}.items():
-        section = text.partition(f"`{address}`")[2]
+        section = re.search(rf"^## `{re.escape(address)}`$(.*?)(?=^## |\Z)", text, re.M | re.S)
         assert section, address
-        assert all(f"`{field}`" in section for field in fields), address
+        assert all(f"`{field}`" in section[1] for field in fields), address
