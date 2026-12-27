@@ -1,7 +1,6 @@
 {
   "command": [
-    "llama",
-    "serve",
+    "llama-server",
     "-m",
     "{file}",
     "--alias",
@@ -17,7 +16,7 @@
     "on"
   ],
   "versionCommand": [
-    "llama",
+    "llama-server",
     "--version"
   ],
   "environment": {},

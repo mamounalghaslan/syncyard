@@ -1,6 +1,6 @@
 {
   "command": [
-    "basalt",
+    "basalt-inference",
     "serve",
     "{file}",
     "--alias",
@@ -13,7 +13,7 @@
     "503"
   ],
   "versionCommand": [
-    "basalt",
+    "basalt-inference",
     "--version"
   ],
   "environment": {},

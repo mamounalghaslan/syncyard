@@ -51,7 +51,7 @@ To let an agent manage your models, point it at the file and at [its schema](src
 
 ## Runtimes
 
-Descriptions for [llama.cpp](https://github.com/ggml-org/llama.cpp) and Basalt are included. Those are the only two that have been tested. If your llama.cpp is called `llama-server`, change **Program** on the Runtimes page from `llama serve` to `llama-server`.
+Descriptions for [llama.cpp](https://github.com/ggml-org/llama.cpp) and Basalt are included. Those are the only two that have been tested. They start `llama-server` and `basalt-inference serve`. If your programs have other names, change **Program** on the Runtimes page.
 
 Any other runtime can be described without changing code, if it starts with one command, loads one model, stays in the foreground and offers an OpenAI-style API. Press **Add runtime**, or add it to the file under `runtimes`:
 
