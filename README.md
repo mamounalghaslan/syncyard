@@ -10,7 +10,7 @@ Some tools run models, and others edit harness settings. With one of each, detai
 
 With Syncyard you:
 
-1. Download a model into your model directory. Syncyard finds it and matches it to a runtime that can open it.
+1. Download a model into one of your model folders. Syncyard finds it and matches it to a runtime that can open it.
 2. Pick settings, save them under a name, and press Start.
 3. Add it to your harness once. From then on, every Start keeps the harness right: address, context size and image support.
 
@@ -22,7 +22,9 @@ Nothing loads until you press Start.
 
 Syncyard is a small Python service with a plain web page, and no dependencies. A running model is its own systemd unit, so closing Syncyard interrupts nothing.
 
-It assumes all your models are in a single directory; subfolders are fine. It never moves, renames or deletes anything there.
+Your models can be in several folders, also on different drives; subfolders are fine. Syncyard never moves, renames or deletes anything there. When a drive isn't connected, its models keep their settings and versions, and can be started again once it is back.
+
+A model server that you started yourself is noticed: Syncyard shows it, and never stops it. While one is on a runtime's port, Syncyard starts no model.
 
 ## Install
 
@@ -33,17 +35,21 @@ uv tool install git+https://github.com/mamounalghaslan/syncyard
 syncyard install
 ```
 
-Then open <http://127.0.0.1:9930>. The first time, it asks where your models are.
+Then open <http://127.0.0.1:9930>. The first time, it asks where your models are. To add more folders, list them under `modelDirectories` in the setup file.
 
 `syncyard install` makes a service that starts when you log in; `syncyard uninstall` removes it. To try it without a service, run `syncyard`.
 
 To update: `uv tool upgrade syncyard && syncyard install`.
 
+If you only want the backend, for a page or widget of your own, use `syncyard install --no-page`, or `syncyard --no-page` without a service. See [the API](docs/api.md).
+
 ## The setup file
 
-Everything Syncyard knows is in `~/.config/syncyard/syncyard.json`: runtimes, models with their saved versions, and harnesses. The page edits this file, and so can you, a script or an agent.
+Everything Syncyard knows is in `~/.config/syncyard/syncyard.json`: model folders, runtimes, models with their saved versions, and harnesses. The page edits this file, and so can you, a script or an agent.
 
 - A change is picked up within about two seconds and checked first. If it has a mistake, Syncyard keeps using the last good one and tells you what is wrong.
+- `modelDirectories` is a list of full paths, and every model's `file` and `companions` are full paths too. A path can start with `~/`. If you move a folder, the [`change` address of the API](docs/api.md#apimodel-directorieschange) rewrites the paths of its models.
+- A file from version 0.1, with one model directory, is upgraded when it is first read. A copy of the old one is kept with the others.
 - Editing the file never starts or stops a model, and never changes a harness. The page shows what is out of date, and you decide when to apply it.
 - The last 20 copies are kept in `~/.local/state/syncyard/`.
 
@@ -51,7 +57,7 @@ To let an agent manage your models, point it at the file and at [its schema](src
 
 ## Runtimes
 
-Descriptions for [llama.cpp](https://github.com/ggml-org/llama.cpp) and Basalt are included. Those are the only two that have been tested. They start `llama-server` and `basalt-inference serve`. If your programs have other names, change **Program** on the Runtimes page.
+Descriptions for [llama.cpp](https://github.com/ggml-org/llama.cpp) and Basalt are included. Those are the only two that have been tested. They start `llama-server` and `basalt-inference serve`. If your programs have other names, change **Program** on the Runtimes page. The names Syncyard looks for on other ports are the `programs` list in the runtime's description in the setup file, which that change does not update.
 
 Any other runtime can be described without changing code, if it starts with one command, loads one model, stays in the foreground and offers an OpenAI-style API. Press **Add runtime**, or add it to the file under `runtimes`:
 
