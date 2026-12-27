@@ -39,6 +39,8 @@ A good answer has status 200 and a JSON object. Most changes answer `{}`. An err
 
 `error` is a sentence for people, sometimes several lines. Show it; don't read meaning into its words.
 
+Only `GET` and `POST` are answered this way. Any other method gets status 501 with a short HTML page, not a JSON object.
+
 While the setup file has a mistake, every change that would save to it is refused, apart from `/api/config/restore`.
 
 ## What you may rely on
@@ -47,7 +49,7 @@ You may rely on the addresses, the fields they take, and the answer fields named
 
 These hold text for people, and the wording may change: `error`, `notice`, `configError`, `note`, `lostDefault`, `versionText` and `log`. Runtime descriptions, versions and settings come from the setup file; [its schema](../src/syncyard/syncyard.schema.json) describes them.
 
-Syncyard looks at the model folders only when asked: by `/api/rescan`, and when a model is started, a folder is changed or a runtime is added. The page asks every 30 seconds. A program that shows the models should call `/api/rescan` when it begins, and now and then after that.
+Syncyard looks at the model folders only when asked: by `/api/rescan`, and when a model is started, a folder is added, changed or removed, or a runtime is added. Editing the setup file by hand doesn't make it look. The page asks every 30 seconds. A program that shows the models should call `/api/rescan` when it begins, and now and then after that.
 
 ## `/api/state`
 
@@ -82,7 +84,9 @@ The values of `state`:
 - `failed`: the server ended with an error, or before it was ready. It stays until `/api/stop` or the next start.
 - `outside`: a model server runs that Syncyard didn't start. `runtime` and `port` say which, and `model` and `title` are the name it serves, which may not be one of your models and can be `""`. Syncyard never stops it.
 
-`outside` is only reported when Syncyard has nothing of its own to report. A server on a runtime's port is seen whatever it is, and while it is there no model can be started. A server on another port must be run by the same account, is recognised by its program's name (`programs` in the runtime's description, or else the last part of the command's first word), must answer `/v1/models`, and never blocks a start.
+`outside` is only reported when Syncyard has nothing of its own to report. A server on a runtime's port is seen whatever it is, and while it is there no model can be started. A server on another port must be run by the same account, is recognised by its program's name (`programs` in the runtime's description, or else the last part of the command's first word), must answer `/v1/models` within about half a second, and never blocks a start.
+
+Syncyard looks at the other ports at most every 2 seconds, and only when `/api/state` is asked. One request does the look and waits for it. A request that comes meanwhile gets the last answer at once, so a server on another port can appear or disappear here a few seconds late.
 
 An example, from the test setup with a stand-in runtime called `fake`:
 
@@ -129,7 +133,7 @@ An example, from the test setup with a stand-in runtime called `fake`:
 
 Each item of `others` is one folder of weight files that no runtime opens, or one such file that lies among models. It has `folder` (its path), `title`, `size` in bytes and `files` (how many weight files).
 
-Each of `runtimes` is the description from the setup file (`command`, `environment`, `port`, `opens`, `ready`, `page`, `settings`, and others if the file has them) with three fields added: `program` (the program and what belongs to it, before the first option), `programFound`, and `versionText` (what the program says its version is, or `""`).
+Each of `runtimes` is the description from the setup file (`command`, `port`, `opens`, `ready` and `settings`, and `environment`, `page` and others only if the file has them) with three fields added: `program` (the program and what belongs to it, before the first option), `programFound`, and `versionText` (what the program says its version is, or `""`).
 
 Each of `models`:
 
@@ -139,10 +143,10 @@ Each of `models`:
 | `title` | The name to show. |
 | `file` | The model's file. |
 | `companions` | Other files it needs, by kind, such as `mmproj` (the image file). |
-| `folder` | The listed folder it is under. |
+| `folder` | The listed folder it is under: the one that holds `file` as written, or else one that holds it through links. A path that goes through a link can lead to a file in another listed folder. |
 | `size` | In bytes. 0 if it isn't known. |
 | `missing` | The file can't be found. |
-| `away` | It is missing because its folder couldn't be read. |
+| `away` | It is missing, and a listed folder it is under couldn't be read at the last look. That is `folder`, or another one that a link in its path leads to. |
 | `new` | It has never run. |
 | `thinking` | Whether it can think. |
 | `runtimes` | The runtimes that open this kind of file. |
@@ -152,7 +156,7 @@ Each of `models`:
 
 `told` is what a harness is told about a version: `port`, `context`, `images`, and `guessed`, the names of those values that can't be known for sure. A difference has `field`, `from` (what Pi has) and `to` (what it should be).
 
-A model marked `hidden` in the setup file, or under no listed folder, is left out. Its entry stays in the file.
+A model marked `hidden` in the setup file, or under no listed folder, is left out. Its entry stays in the file. Syncyard hides an entry itself in one case: see [`change`](#apimodel-directorieschange).
 
 `harnesses.pi` has `file` (Pi's `models.json`), `error` (why it can't be read, or `null`), `lostDefault` (a warning that Pi's default model is gone, or `""`) and `entries`. There is one entry for each model Pi has on this PC, and one for each linked model it lacks:
 
@@ -346,7 +350,7 @@ An example, from the test setup. It has one extra weight file, in `/models/extra
 
 Answers `{}` as soon as the server has started, not when the model is ready: follow `/api/state`. When it becomes ready, it becomes the model's `current` version, and Pi is updated if the model is linked.
 
-Refused while another model is loading; when the file is missing or its folder isn't connected (the error names the folder); when the program isn't found; when the settings don't make a command; and when a server Syncyard didn't start is on a runtime's port.
+Refused while another model is loading; when the file is missing, or a listed folder it is under isn't connected, also one that a link in its path leads to (the error names that folder); when the program isn't found; when the settings don't make a command; and when a server Syncyard didn't start is on a runtime's port.
 
 ## `/api/stop`
 
@@ -355,6 +359,8 @@ Refused while another model is loading; when the file is missing or its folder i
 ## `/api/rescan`
 
 `POST`, no fields. Look at the model folders again. New models get an entry in the setup file, and known ones an image file that arrived later.
+
+While a listed folder can't be read, Syncyard can't tell where links through it lead. So a new file gets no entry yet if it has the same file name as a model that is `away`. The first look after the folder is back settles it.
 
 ## `/api/preview`
 
@@ -457,9 +463,13 @@ This doesn't change the runtime's `programs` list. Pi learns a new port when the
 | Field | Type | |
 |---|---|---|
 | `old` | text | A listed folder, or one below it. |
-| `new` | text | Where it is now. It must exist. |
+| `new` | text | Where it is now: a full path, or one starting with `~/`, to a folder that exists. |
 
-Refused if a model's file is still in the old place and not in the new one, so move the folder first. Also refused if a new path already belongs to another model.
+Refused if a model's file is still in the old place and not in the new one, so move the folder first.
+
+A look at the folders after the move may already have given a moved file a new entry. If that entry is untouched and the file is gone from the old place, the model that moves takes the file over, and the new entry is marked `hidden` in the setup file. Untouched means that it has only the one version a new model gets, `Starting settings`, never became ready, and is linked to no harness.
+
+Any other new path that already belongs to another model is refused. If the moving model's own file is still in the old place too, move that file somewhere else first. If the other model has been used or set up, remove one of the two entries from the setup file first, by hand.
 
 ## `/api/model-directories/remove`
 
