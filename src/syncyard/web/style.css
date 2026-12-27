@@ -72,7 +72,7 @@ pre { margin: 0; padding: 12px; background: var(--panel); border: 1px solid var(
 #shelf { flex: 1; min-width: 0; padding-bottom: 28px; }
 #details { width: min(660px, 52vw); flex: none; border-left: 1px solid var(--line) !important; }
 #tools { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 16px; }
-#tools input[type="search"] { flex: 1 1 150px; max-width: 360px; width: auto; }
+#tools input[type="search"] { flex: 1 1 130px; max-width: 360px; width: auto; }
 #tools .seg button { flex: none; padding: 6px 14px; }
 #tools .end { margin-left: auto; }
 #favorites[aria-pressed="true"] { color: var(--accent); border-color: var(--accent); }
