@@ -1,5 +1,5 @@
 // The shelf of the Models page: every model as a card, and below them what no runtime opens.
-import { $, act, api, chooseDirectory, data, el, keepFocus, runtimeClass, size, state } from "./app.js"
+import { $, act, api, data, el, keepFocus, openFolders, runtimeClass, several, size, state } from "./app.js"
 
 const KEPT = "syncyard.cards" // where the browser keeps the order
 let filter = "", favorites = false // a runtime's name, or every one; only what has a star
@@ -134,8 +134,6 @@ function drawOther(other) {
   return box
 }
 
-const several = (n, what) => `${n.toLocaleString("en")} ${what}${n === 1 ? "" : "s"}`
-
 function grid(boxes) {
   const g = el("div", undefined, "grid")
   g.append(...boxes)
@@ -184,8 +182,8 @@ function drawShelf() {
   if (!$("cards").children.length) $("cards").append(el("p", !all.length ? "No models yet." : favorites && !all.some(liked)
     ? "No favorites yet. Open a model and star it, or one of its versions, to keep it here." : "No model matches.", "dim"))
   if (!data.modelDirectories.length) {
-    const b = el("button", "Choose a model directory")
-    b.onclick = chooseDirectory
+    const b = el("button", "Add a model folder")
+    b.onclick = openFolders
     $("cards").append(b)
   }
   const others = filter || favorites ? [] : data.others.filter(o => o.title.toLowerCase().includes(q))
@@ -208,6 +206,7 @@ $("refresh").onclick = () => {
   $("refresh").disabled = true // the next look says when it can be pressed again
   act(() => api("ratings/refresh", {}))
 }
+$("found").onclick = openFolders
 $("search").oninput = drawShelf
 $("favorites").onclick = () => { favorites = !favorites; drawShelf() }
 $("family").onchange = e => reorder({ families: e.target.checked })

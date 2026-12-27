@@ -27,6 +27,7 @@ export async function api(path, body) {
 
 export const runtimeClass = name => "rt-" + Math.max(0, Object.keys(data.runtimes).indexOf(name)) % 6
 export const size = bytes => bytes >= 1e9 ? (bytes / 1e9).toFixed(1) + " GB" : Math.ceil(bytes / 1e6) + " MB"
+export const several = (n, what) => `${n.toLocaleString("en")} ${what}${n === 1 ? "" : "s"}`
 export const quote = argument => /^[\w@%+=:,./-]+$/.test(argument) ? argument : "'" + argument.replaceAll("'", "'\"'\"'") + "'"
 const told = v => v === true ? "on" : v === false ? "off" : v
 // A port is a name, not an amount, so it gets no comma
@@ -64,8 +65,7 @@ export async function askText(title, label, value, use, text = "") {
   }
 }
 
-export const chooseDirectory = () => askText("Where are your models?", "Use this directory", "", path => api("model-directories/add", { path }),
-  "Write the full path of a directory; subfolders are fine. Syncyard never changes anything in it.").then(refresh)
+export const openFolders = () => document.dispatchEvent(new Event("folders"))
 
 // Do something the user asked for, show why if it fails, then show how things are now
 export async function act(action) {
@@ -121,7 +121,7 @@ const draw = () => keepFocus(pages[page].draw)
 const RESTORE = "This replaces your setup file with the last one that worked. The broken one is kept in Syncyard's backups."
 
 function drawNotice(offline) {
-  const box = $("notice"), buttons = [], unread = data?.modelDirectories.find(d => d.error)
+  const box = $("notice"), buttons = [], unread = data?.modelDirectories.filter(d => d.error) ?? []
   let text = ""
   if (offline) text = offline
   else if (state.configError) {
@@ -130,14 +130,12 @@ function drawNotice(offline) {
     const b = el("button", "Restore last good file")
     b.onclick = async () => await ask("Restore the last good file?", RESTORE, [["ok", "Restore", "primary"], ["stay", "Cancel"]]) === "ok" && act(() => api("config/restore", {}))
     if (state.canRestore) buttons.push(b)
-  } else if (unread) {
-    text = `${unread.path}: ${unread.error}`
-    const b = el("button", "Add another")
-    b.onclick = chooseDirectory
-    buttons.push(b)
+  } else {
+    text = [...unread.map(d => `${d.path}: ${d.error}`), state.notice, data?.harnesses.pi.lostDefault].filter(Boolean).join("\n")
+    const b = el("button", "Folders")
+    b.onclick = openFolders
+    if (unread.length) buttons.push(b)
   }
-  else if (state.notice) text = state.notice
-  else if (data?.harnesses.pi.lostDefault) text = data.harnesses.pi.lostDefault
   box.hidden = !text
   if (box.firstChild?.textContent !== text || box.children.length !== buttons.length + 1) box.replaceChildren(el("span", text), ...buttons)
 }
@@ -205,11 +203,12 @@ async function look(mine) {
   else if (now !== shown) draw()
   shown = now
   pages[page].look()
+  document.dispatchEvent(new Event("looked"))
 }
 
 function begin() {
   setPage(page)
-  if (!data.modelDirectories.length && !state.configError) chooseDirectory()
+  if (!data.modelDirectories.length && !state.configError) openFolders()
 }
 
 async function follow() {

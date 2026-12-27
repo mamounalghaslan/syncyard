@@ -8,6 +8,7 @@
 <link rel="stylesheet" href="style.css">
 <script type="module" src="app.js"></script>
 <script type="module" src="models.js"></script>
+<script type="module" src="folders.js"></script>
 <script type="module" src="harnesses.js"></script>
 <script type="module" src="runtimes.js"></script>
 </head>
@@ -26,7 +27,7 @@
       <label class="check"><input type="checkbox" id="family">By family</label>
       <div class="sort"><span class="dim">Sort</span><div class="seg" id="sort" role="group" aria-label="Sort"></div></div>
       <div class="sort"><button id="refresh">Refresh ratings</button><span class="dim" id="checked" role="status"></span></div>
-      <span class="dim end" id="found"></span>
+      <button class="end" id="found" title="See and change the model folders"></button>
     </div>
     <div id="cards"></div>
     <div id="others" hidden></div>
@@ -113,6 +114,13 @@
 
 <dialog id="ask" aria-labelledby="askTitle"><form method="dialog"><h2 id="askTitle"></h2><p id="askText"></p>
   <input id="askInput" aria-labelledby="askTitle"><div class="row" id="askButtons"></div></form></dialog>
+
+<dialog id="folders" aria-labelledby="fo-title"><form method="dialog"><h2 id="fo-title"></h2>
+  <div id="fo-list"></div>
+  <p id="fo-more"></p>
+  <label class="field">Add the full path of a folder. Subfolders are included, and Syncyard never changes anything in it.<input id="fo-path" placeholder="~/models" aria-describedby="fo-error"></label>
+  <small class="err" id="fo-error" role="alert"></small>
+  <div class="row"><button>Add folder</button><button type="button" class="primary" id="fo-done">Done</button></div></form></dialog>
 
 <dialog id="addRuntime" aria-labelledby="n-title"><form method="dialog"><h2 id="n-title">Add a runtime</h2>
   <p>Any server that starts with one command, loads one model, stays in the foreground and has an OpenAI-style API. Its settings start empty; describe them in the setup file to get fields for them.</p>

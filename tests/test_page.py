@@ -85,6 +85,12 @@ def start(page):
     expect(page.locator("#nowInfo")).to_contain_text("On fake")
 
 
+def settled(file):
+    file.parent.mkdir(parents=True, exist_ok=True)
+    file.touch()
+    os.utime(file, (time.time() - 60,) * 2)
+
+
 def test_tabs(page):
     assert page.locator("#tabs button").all_inner_texts() == ["Runtimes", "Models", "Harnesses", "About"]
     expect(button(page, "Models", "#tabs")).to_have_attribute("aria-pressed", "true")
@@ -509,33 +515,67 @@ def test_about(page, web):
     expect(page.locator("#map-runtime-0")).to_contain_text("fake :")
 
 
-def test_first_run(browser, web, tmp_path):
-    def empty(data):
-        data["modelDirectories"], data["models"] = [], {}
-    change(web, empty)
+@pytest.fixture
+def nothing(browser, web, tmp_path):
+    """The page as someone sees it who has just installed Syncyard, with two folders of models on the disk."""
+    change(web, lambda d: d.update(modelDirectories=[], models={}))
     web.app.store.refresh()
     web.app._scan = type(web.app._scan)([], 0, 0)
+    for file in ("models/a.fake", "models/b.fake", "more/owl.fake"):
+        settled(tmp_path / file)
     page = browser.new_page()
+    page.set_default_timeout(5000)
     page.goto(f"http://127.0.0.1:{web.server_address[1]}/")
-    expect(page.locator("#askTitle")).to_have_text("Where are your models?")
-    page.locator("#askInput").fill(str(tmp_path / "nope"))
-    answer(page, "Use this directory")
-    expect(page.locator("#askText")).to_contain_text("isn't a directory")
-    page.locator("#askInput").fill(str(tmp_path / "models"))
-    for name in ("a", "b"):
-        os.utime(tmp_path / "models" / f"{name}.fake", (time.time() - 60,) * 2)
-    answer(page, "Use this directory")
-    expect(page.locator("#cards .card")).to_have_count(2)
+    yield page
     page.close()
 
 
+def add_folder(page, path):
+    page.locator("#fo-path").fill(str(path))
+    button(page, "Add folder", "#folders").click()
+
+
+def test_first_run(nothing, tmp_path):
+    page = nothing
+    expect(page.locator("#folders h2")).to_have_text("Where are your models?")
+    add_folder(page, tmp_path / "nope")
+    expect(page.locator("#fo-error")).to_contain_text("isn't a directory")
+    expect(page.locator("#fo-path")).to_have_value(str(tmp_path / "nope"))
+    add_folder(page, tmp_path / "models")
+    expect(page.locator("#fo-list > *")).to_have_count(1)
+    expect(page.locator("#fo-error")).to_be_hidden()
+    expect(page.locator("#fo-path")).to_have_value("")
+    expect(page.locator("#fo-path")).to_be_focused()
+    page.locator("#fo-path").fill(str(tmp_path / "more"))
+    page.keyboard.press("Enter")
+    expect(page.locator("#fo-list > *")).to_have_count(2)
+    expect(page.locator("#fo-list > *").first).to_contain_text("2 models")
+    expect(page.locator("#fo-list > *").last).to_contain_text("1 model")
+    button(page, "Done", "#folders").click()
+    expect(page.locator("#folders")).to_be_hidden()
+    expect(page.locator("#cards .card")).to_have_count(3)
+
+
+def test_first_run_without_a_folder(nothing, tmp_path):
+    expect(nothing.locator("#folders")).to_be_visible()
+    nothing.keyboard.press("Escape")
+    expect(nothing.locator("#folders")).to_be_hidden()
+    expect(nothing.locator("#cards")).to_contain_text("No models yet.")
+    nothing.locator("#cards button").click()
+    expect(nothing.locator("#folders")).to_be_visible()
+
+
+def test_done_adds_what_was_typed(nothing, tmp_path):
+    nothing.locator("#fo-path").fill(str(tmp_path / "nope"))
+    button(nothing, "Done", "#folders").click()
+    expect(nothing.locator("#fo-error")).to_contain_text("isn't a directory")
+    nothing.locator("#fo-path").fill(str(tmp_path / "more"))
+    button(nothing, "Done", "#folders").click()
+    expect(nothing.locator("#folders")).to_be_hidden()
+    expect(nothing.locator("#cards .card")).to_have_count(1)
+
+
 # ---- The shelf, and the card that is open
-
-def settled(file):
-    file.parent.mkdir(parents=True, exist_ok=True)
-    file.touch()
-    os.utime(file, (time.time() - 60,) * 2)
-
 
 def test_nothing_is_open_at_first(page):
     page.reload()
@@ -1065,3 +1105,123 @@ def test_refresh_pressed_twice(shelf, hub):
     shelf.locator("#refresh").dblclick()
     expect(shelf.locator("#checked")).to_have_text("Checked today, 3 of 5 found")
     expect(shelf.locator("#ask")).to_be_hidden()
+
+
+# ---- Model folders
+
+def folders(page):
+    page.locator("#found").click()
+    expect(page.locator("#folders")).to_be_visible()
+    return page.locator("#fo-list > *")
+
+
+def test_folders(page, web, tmp_path):
+    folder = Path(web.app.store.data["modelDirectories"][0])
+    for file in ("a.fake", "b.fake", "voices/choir.safetensors"):
+        settled(folder / file)
+    (folder / "late.fake").touch()  # still arriving
+    change(web, lambda d: d["modelDirectories"].append(str(tmp_path / "gone")))
+    expect(page.locator("#found")).to_have_text("2 models in 2 folders")
+    page.reload()
+    expect(page.locator("#others")).to_be_visible()
+    expect(page.locator("#found")).to_have_text("2 models in 2 folders")
+    rows = folders(page)
+    expect(rows).to_have_count(2)
+    expect(rows.first).to_contain_text(str(folder))
+    expect(rows.first).to_contain_text("2 models")
+    expect(rows.last).to_contain_text("The model directory can't be read")
+    expect(page.locator("#fo-more")).to_have_text("1 file is still arriving. No runtime opens 1 file.")
+    page.keyboard.press("Escape")
+    expect(page.locator("#folders")).to_be_hidden()
+    expect(page.locator("#details")).to_be_hidden()  # as after the reload
+
+
+def test_add_a_folder(page, tmp_path):
+    settled(tmp_path / "more" / "owl.fake")
+    rows = folders(page)
+    expect(page.locator("#folders h2")).to_have_text("Model folders")
+    add_folder(page, tmp_path / "nope")
+    expect(page.locator("#fo-error")).to_contain_text("isn't a directory")
+    expect(page.locator("#fo-path")).to_have_value(str(tmp_path / "nope"))
+    expect(rows).to_have_count(1)
+    add_folder(page, tmp_path / "more")
+    expect(rows).to_have_count(2)
+    expect(page.locator("#fo-error")).to_be_hidden()
+    button(page, "Done", "#folders").click()
+    expect(card(page, "owl")).to_be_visible()
+
+
+def test_change_a_folder(page, web, tmp_path):
+    old, new = tmp_path / "models", tmp_path / "moved"
+    before = setup(web)["models"]["a"]["versions"]
+    rows = folders(page)
+    button(page, "Change", "#fo-list").click()
+    expect(page.locator("#askInput")).to_have_value(str(old))
+    page.locator("#askInput").fill(str(new))
+    answer(page, "Change")
+    expect(page.locator("#askText")).to_contain_text("isn't a directory")
+    expect(page.locator("#askInput")).to_have_value(str(new))
+    answer(page, "Cancel")
+    expect(page.locator("#folders")).to_be_visible()
+    assert setup(web)["modelDirectories"] == [str(old)]
+    old.rename(new)
+    web.app.rescan()
+    expect(rows.first).to_contain_text("can't be read")
+    expect(card(page, "A").locator(".tag")).to_have_text("not connected")
+    button(page, "Change", "#fo-list").click()
+    page.locator("#askInput").fill(str(new))
+    answer(page, "Change")
+    expect(rows.first).to_contain_text(str(new))
+    expect(rows.first).to_contain_text("2 models")
+    expect(card(page, "A").locator(".tag")).to_have_text("new")
+    assert setup(web)["models"]["a"]["versions"] == before
+
+
+def test_remove_a_folder(page, web, tmp_path):
+    settled(tmp_path / "more" / "owl.fake")
+    before = setup(web)["models"]
+    rows = folders(page)
+    add_folder(page, tmp_path / "more")
+    expect(rows).to_have_count(2)
+    remove = page.locator("#fo-list").get_by_role("button", name="Remove", exact=True).first
+    remove.click()
+    expect(page.locator("#askText")).to_contain_text("Its cards leave this page. Their versions and what Pi has stay, and the cards come back when you add the "
+                                                     "folder again. Nothing on disk is touched.")
+    expect(page.locator("#askText")).to_contain_text(str(tmp_path / "models"))
+    answer(page, "Cancel")
+    expect(rows).to_have_count(2)
+    remove.click()
+    answer(page, "Remove")
+    expect(rows).to_have_count(1)
+    button(page, "Done", "#folders").click()
+    expect(page.locator("#cards .card")).to_have_count(1)
+    expect(card(page, "owl")).to_be_visible()
+    assert {name: setup(web)["models"][name] for name in before} == before
+    assert (tmp_path / "models" / "a.fake").exists()
+
+
+def test_notices_about_folders_hide_nothing(page, web, tmp_path):
+    change(web, lambda d: d["modelDirectories"].append(str(tmp_path / "gone")))
+    expect(page.locator("#found")).to_have_text("2 models in 2 folders")
+    web.app._notice = "Something else to know."
+    page.reload()
+    notice = page.locator("#notice")
+    expect(notice).to_contain_text(f"{tmp_path}/gone: The model directory can't be read")
+    expect(notice).to_contain_text("Something else to know.")
+    button(page, "About", "#tabs").click()
+    button(page, "Folders", "#notice").click()
+    expect(page.locator("#fo-list > *")).to_have_count(2)
+
+
+def test_a_drive_that_comes_back_while_the_folders_are_open(page, web, tmp_path):
+    drive = tmp_path / "drive"
+    change(web, lambda d: d["modelDirectories"].append(str(drive)))
+    expect(page.locator("#found")).to_have_text("2 models in 2 folders")
+    page.reload()
+    rows = folders(page)
+    expect(rows.last).to_contain_text("can't be read")
+    page.locator("#fo-path").fill("/half/typed")
+    settled(drive / "owl.fake")
+    web.app.rescan()
+    expect(rows.last).to_contain_text("1 model")
+    expect(page.locator("#fo-path")).to_have_value("/half/typed")
