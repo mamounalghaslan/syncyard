@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pytest
 
+from syncyard import scan as scanner
 from syncyard.config import check
 from syncyard.scan import Found, Scan, Thinking, adopt, scan, scan_all, thinking
 
@@ -375,3 +376,26 @@ def test_a_linked_file_adds_its_size_once(tmp_path):
     (root / "hub" / "snapshot" / "again.pt").symlink_to(root / "hub" / "blobs" / "w.pt")
     s = scan_all([str(root)], RUNTIMES, NOW)
     assert [(o.title, o.files, o.size) for o in s.others] == [("hub", 2, 15)] and s.unopened == 2
+
+
+def test_sizing_walks_the_files_once_however_many_items(tmp_path, monkeypatch):
+    walks = []
+
+    class Counted(dict):
+        def __iter__(self):
+            walks.append(1)
+            return super().__iter__()
+
+        def items(self):
+            walks.append(1)
+            return super().items()
+
+    def counting(*args, real_scan=scanner._scan):
+        *rest, files = real_scan(*args)
+        return *rest, Counted(files)
+
+    monkeypatch.setattr(scanner, "_scan", counting)
+    for name in "abcde":
+        weights(tmp_path / "m" / name / "w.pt", 1)
+    s = scan_all([str(tmp_path / "m")], RUNTIMES, NOW)
+    assert len(s.others) == 5 and len(walks) == 1

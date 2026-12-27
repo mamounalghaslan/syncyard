@@ -161,6 +161,7 @@ def _others(unopened, models: list[Path], listed: set[str]) -> list[Other]:
         below = reversed(path.relative_to(root).parents[:-1])  # the folders on the way down to it
         item = next((root / folder for folder in below if root / folder not in holding), path)
         items.setdefault(item, (root, top, files, []))[3].append(path)
+    sizes = _sizes(items)
     others = []
     for item, (root, top, files, unused) in items.items():
         folder = f"{top}/{item.relative_to(root)}"
@@ -168,13 +169,25 @@ def _others(unopened, models: list[Path], listed: set[str]) -> list[Other]:
             folder.encode()
         except UnicodeEncodeError:
             continue  # a name that isn't text can't be shown
-        sizes = {os.path.realpath(p): s.st_size for p, s in files.items() if p == item or item in p.parents}
         for path in unused:
             if path not in files and os.path.exists(path):  # one whose name isn't text
-                sizes[os.path.realpath(path)] = os.path.getsize(path)
+                sizes[item][os.path.realpath(path)] = os.path.getsize(path)
         title = item.stem if item == unused[0] else item.name
-        others.append(Other(folder, title, sum(sizes.values()), len(unused)))
+        others.append(Other(folder, title, sum(sizes[item].values()), len(unused)))
     return sorted(others, key=lambda other: other.title.casefold())
+
+
+def _sizes(items: dict[Path, tuple]) -> dict[Path, dict[str, int]]:
+    """Each item's files by real path, from one pass over the files of each listed folder."""
+    sizes: dict[Path, dict[str, int]] = {item: {} for item in items}
+    for files in {id(files): files for _, _, files, _ in items.values()}.values():
+        for path, stat in files.items():
+            inside = [p for p in (path, *path.parents) if p in items and items[p][2] is files]
+            if inside:
+                place = os.path.realpath(path)
+                for item in inside:
+                    sizes[item][place] = stat.st_size
+    return sizes
 
 
 def _scan(directory: Path, runtimes: dict, now: float) -> tuple[Scan, set[Path], list[Path], dict[Path, os.stat_result]]:
