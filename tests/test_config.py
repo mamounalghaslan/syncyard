@@ -1,9 +1,10 @@
+import copy
 import json
 
 import pytest
 from conftest import put
 
-from syncyard.config import Broken, Store, check, default
+from syncyard.config import Broken, Store, check, default, upgrade
 from syncyard.files import backup, write_atomic
 
 
@@ -227,3 +228,32 @@ def test_restoring_needs_a_good_file(tmp_path):
     store.restore()
     assert json.loads(path.read_text()) == default()
     assert Store(path, tmp_path / "state").restorable
+
+
+OLD = {"$schema": "s", "schemaVersion": 1, "modelDirectory": "~/models/", "runtimes": {}, "harnesses": {},
+       "models": {"a": {"file": "x/a.gguf", "companions": {"mmproj": "x/eye.gguf"}, "versions": []},
+                  "b": {"file": "b.gguf", "companions": {"mmproj": ""}, "versions": []}}}
+
+
+def test_upgrade_makes_full_paths():
+    data = copy.deepcopy(OLD)
+    assert upgrade(data) is True
+    assert data["schemaVersion"] == 2 and "modelDirectory" not in data and data["modelDirectories"] == ["~/models"]
+    assert list(data).index("modelDirectories") == 2  # where modelDirectory was
+    assert data["models"]["a"] == {"file": "~/models/x/a.gguf", "companions": {"mmproj": "~/models/x/eye.gguf"}, "versions": []}
+    assert data["models"]["b"]["companions"] == {"mmproj": ""}
+    assert upgrade(data) is False
+
+
+def test_upgrade_without_a_directory():
+    data = copy.deepcopy(OLD) | {"modelDirectory": "", "models": {}}
+    assert upgrade(data) and data["modelDirectories"] == []
+
+
+@pytest.mark.parametrize("data", [[], "x", {}, {"schemaVersion": True}, {"schemaVersion": 2, "modelDirectory": "/m"},
+                                  {"schemaVersion": 1}, {"schemaVersion": 1, "modelDirectory": 3, "models": [1]},
+                                  {"schemaVersion": 1, "modelDirectory": "/m", "models": {"a": 1, "b": {"file": 2, "companions": 3}}}])
+def test_upgrade_never_crashes(data):
+    before = copy.deepcopy(data)
+    changed = upgrade(data)
+    assert changed == (isinstance(before, dict) and before.get("schemaVersion") == 1 and before.get("schemaVersion") is not True)

@@ -19,6 +19,43 @@ def default() -> dict:
             "harnesses": {"pi": {"file": "~/.pi/agent/models.json", "models": []}}}
 
 
+def _full(directory: str, file: object) -> object:
+    if not isinstance(file, str) or not file or Path(home(file)).is_absolute():
+        return file
+    return directory.rstrip("/") + "/" + file
+
+
+def upgrade(data: object) -> bool:
+    """Turn a version 1 setup, with one model directory, into version 2. True if it changed."""
+    if not isinstance(data, dict) or data.get("schemaVersion") != 1 or isinstance(data.get("schemaVersion"), bool):
+        return False
+    directory = data.get("modelDirectory", "")
+    directories = directory
+    if isinstance(directory, str):
+        directories = [directory.rstrip("/") or "/"] if directory else []
+    entries = list(data.items())
+    if "modelDirectory" not in data:
+        entries.append(("modelDirectory", ""))
+    data.clear()
+    for key, value in entries:
+        if key == "modelDirectory":
+            data["modelDirectories"] = directories
+        elif key != "modelDirectories":  # a stray one must not replace the real list
+            data[key] = value
+    data["schemaVersion"] = 2
+    models = data.get("models")
+    if isinstance(directory, str) and directory and isinstance(models, dict):
+        for model in models.values():
+            if not isinstance(model, dict):
+                continue
+            if "file" in model:
+                model["file"] = _full(directory, model["file"])
+            if isinstance(companions := model.get("companions"), dict):
+                for key, file in companions.items():
+                    companions[key] = _full(directory, file)
+    return True
+
+
 def _texts(value: object) -> bool:
     return isinstance(value, list) and all(isinstance(item, str) for item in value)
 
