@@ -180,6 +180,18 @@ $("chat").onclick = () => window.open(`http://127.0.0.1:${state.port}${state.pag
 
 let shown = "" // what the page was last drawn from
 let turn = 0, newest
+let theme // whose colours the page has
+
+// The old colours stay until the new ones are here
+function wear() {
+  if (theme !== undefined && theme !== state.theme) {
+    const old = document.querySelectorAll('link[href^="theme.css"]'), link = el("link")
+    link.rel = "stylesheet"; link.href = "theme.css?" + state.theme
+    link.onload = () => old.forEach(l => l.remove())
+    old[old.length - 1].after(link)
+  }
+  theme = state.theme
+}
 
 // Done once the page shows things as they are now, or newer. If another look overtakes this one, that one counts.
 export function refresh() {
@@ -196,6 +208,7 @@ async function look(mine) {
     if (mine !== turn) return newest
     return drawNotice(e.message)
   }
+  wear()
   drawNotice()
   drawNow()
   const now = [state.revision, state.state, state.model, state.version, state.older].join("\n")

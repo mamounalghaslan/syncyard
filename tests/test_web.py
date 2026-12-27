@@ -6,8 +6,9 @@ import subprocess
 import threading
 
 import pytest
-from conftest import wait
+from conftest import put, wait
 from fake_hub import FakeHub
+from test_theme import NIGHT
 
 from syncyard import cli
 from syncyard.app import App
@@ -68,6 +69,28 @@ def test_state_and_overview(web):
     s = ask(web, "GET", "/api/state")
     assert json.loads(s.text)["state"] == "off" and s.getheader("Cache-Control") == "no-store"
     assert [m["name"] for m in json.loads(ask(web, "GET", "/api/overview").text)["models"]] == ["a", "b"]
+
+
+def test_state_without_the_gpu(web, monkeypatch):
+    looks = []
+    monkeypatch.setattr("syncyard.app.gpu_memory", lambda: looks.append(1) or (1, 2))
+    assert json.loads(ask(web, "GET", "/api/state?gpu=no").text)["gpu"] is None and not looks
+    assert json.loads(ask(web, "GET", "/api/state").text)["gpu"] == {"used": 1, "total": 2} and looks
+
+
+def test_theme_is_served(web, tmp_path):
+    def look():
+        r = ask(web, "GET", "/theme.css")
+        assert r.status == 200 and r.getheader("Content-Type").startswith("text/css")
+        return r.text, json.loads(ask(web, "GET", "/api/state").text)["theme"]
+    assert look() == ("", "")
+    web.app.theme = tmp_path / "colors.toml"
+    assert look() == ("", "")
+    put(web.app.theme, NIGHT)
+    css, stamp = look()
+    assert "--bg: #121212;" in css and stamp
+    os.utime(web.app.theme, ns=(1, 1))
+    assert look()[1] not in ("", stamp)
 
 
 def test_refusal_is_readable(web):

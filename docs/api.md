@@ -55,6 +55,8 @@ Syncyard looks at the model folders only when asked: by `/api/rescan`, and when 
 
 `GET`. What is running now. It is meant to be asked often; the page asks every second.
 
+Asking for the GPU's memory keeps an NVIDIA card awake. A program that only wants to know what runs should ask for `/api/state?gpu=no`; `gpu` is then `null`.
+
 | Field | Meaning |
 |---|---|
 | `state` | `off`, `loading`, `running`, `failed` or `outside`. See below. |
@@ -71,6 +73,7 @@ Syncyard looks at the model folders only when asked: by `/api/rescan`, and when 
 | `log` | The server's last lines, at most 20, when `failed`. Otherwise empty. |
 | `frontend` | Whether Syncyard serves its own page. `false` with `--no-page`. |
 | `gpu` | `{"used": …, "total": …}` in MiB over all NVIDIA cards, or `null`. |
+| `theme` | A text that changes when the page's colours do, which on Omarchy are the theme's. `""` when there is no theme to follow. The page then has its own colours. |
 | `notice` | A sentence about something Syncyard couldn't do by itself, or `null`: when a model became ready, Pi wasn't updated or the result couldn't be saved; or a rescan couldn't add new models. It stays until a model is started or stopped, or Syncyard restarts. |
 | `configError` | What is wrong with the setup file, or `null`. Syncyard then uses the last one that worked, or an empty setup with the included runtimes if none ever did. |
 | `canRestore` | There is a setup that worked, for `/api/config/restore`. |
@@ -110,6 +113,7 @@ An example, from the test setup with a stand-in runtime called `fake`:
     "used": 2048,
     "total": 24576
   },
+  "theme": "",
   "notice": null,
   "configError": null,
   "canRestore": true,

@@ -9,6 +9,7 @@ import traceback
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib import resources
 
+from . import theme
 from .app import App, Refused
 from .command import CommandError
 from .config import Broken
@@ -113,9 +114,11 @@ class Handler(BaseHTTPRequestHandler):
             return self._refuse(403, "Only the account that runs Syncyard can use it.")
         if self._foreign():
             return self._refuse(403, "Only the Syncyard page on this PC can use this address.")
-        path = self.path.split("?")[0]
+        path, _, query = self.path.partition("?")
         if path == "/api/state":
-            return self._act(self.server.app.state)
+            return self._act(lambda: self.server.app.state(gpu=query != "gpu=no"))
+        if path == "/theme.css" and self.server.app.page:
+            return self._send(200, TYPES[".css"], theme.css(self.server.app.theme).encode())
         if path == "/api/overview":
             return self._act(self.server.app.overview)
         if path in self.server.files:

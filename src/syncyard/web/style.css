@@ -1,9 +1,11 @@
-/* Layout: pages on top, what is running at the bottom. The Models page is a shelf of cards, with the open one beside it. */
+/* The colours are Syncyard's own; theme.css, which comes after this, replaces them with those of an Omarchy theme.
+   Layout: pages on top, what is running at the bottom. The Models page is a shelf of cards, with the open one beside it. */
 :root {
   color-scheme: dark;
   --bg: #0f0f0f; --panel: #161616; --raised: #272727; --line: #333;
   --text: #e2e2e2; --dim: #a3a3a3; --accent: #e68e0d; --bad: #e07a7a;
-  --good: #2ee6c0;
+  --good: #2ee6c0; --on-accent: #0d0d0d; --faint: #555; --hover: #6b6b6b; --notice: #2a1d08; --on-notice: #f3c27a;
+  --rt-0: #b9a6ff; --rt-1: #2ee6c0; --rt-2: #7cc4ff; --rt-3: #f2a7d0; --rt-4: #d5d36a; --rt-5: #ffb38a; /* runtimes, in the order of the setup file */
   --font: "JetBrainsMono Nerd Font", "JetBrains Mono", ui-monospace, monospace;
 }
 * { box-sizing: border-box; }
@@ -13,21 +15,20 @@ button, input, select { font: inherit; color: inherit; }
 button { background: var(--raised); border: 1px solid var(--line); border-radius: 4px; padding: 6px 12px; cursor: pointer; }
 button:hover:not(:disabled) { border-color: var(--dim); }
 button:disabled { opacity: .45; cursor: default; }
-button.primary { background: var(--accent); border-color: var(--accent); color: #0d0d0d; font-weight: 700; }
+button.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); font-weight: 700; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 h1, h2, h3, p { margin: 0; }
 h2 { font-size: 20px; overflow-wrap: anywhere; }
 h3 { font-size: 13px; color: var(--dim); font-weight: 400; }
 .dim { color: var(--dim); }
-/* runtimes, in the order of the setup file */
-.rt-0 { color: #b9a6ff; } .rt-1 { color: #2ee6c0; } .rt-2 { color: #7cc4ff; } .rt-3 { color: #f2a7d0; } .rt-4 { color: #d5d36a; } .rt-5 { color: #ffb38a; }
+.rt-0 { color: var(--rt-0); } .rt-1 { color: var(--rt-1); } .rt-2 { color: var(--rt-2); } .rt-3 { color: var(--rt-3); } .rt-4 { color: var(--rt-4); } .rt-5 { color: var(--rt-5); }
 
 nav { display: flex; gap: 4px; padding: 0 12px; border-bottom: 1px solid var(--line); }
 nav button { background: none; border: 0; border-bottom: 2px solid transparent; border-radius: 0; padding: 11px 14px 9px; font-size: 14px; color: var(--dim); }
 nav button[aria-pressed="true"] { color: var(--text); border-bottom-color: var(--accent); }
 footer { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 28px; padding: 10px 20px; background: var(--panel); border-top: 1px solid var(--line); }
 .now { flex: 1 1 320px; display: flex; gap: 12px; align-items: center; }
-.dot { width: 11px; height: 11px; border-radius: 50%; background: #555; flex: none; }
+.dot { width: 11px; height: 11px; border-radius: 50%; background: var(--faint); flex: none; }
 .dot.running { background: var(--good); } .dot.loading { background: var(--accent); }
 #nowName { background: none; border: 0; padding: 0; font-size: 16px; font-weight: 700; text-align: left; overflow-wrap: anywhere; }
 #nowName:disabled { opacity: 1; } #nowName:hover:not(:disabled) { text-decoration: underline; }
@@ -86,7 +87,7 @@ pre { margin: 0; padding: 12px; background: var(--panel); border: 1px solid var(
 .top { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; }
 .top > :first-child { min-width: 0; }
 .card { position: relative; display: flex; flex-direction: column; gap: 4px; min-width: 0; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 11px 13px; }
-.card:hover { border-color: #6b6b6b; } .card.on { border-color: var(--good); } .card.sel { border-color: var(--accent); }
+.card:hover { border-color: var(--hover); } .card.on { border-color: var(--good); } .card.sel { border-color: var(--accent); }
 .card.away > * { opacity: .5; }
 .card .open { background: none; border: 0; padding: 0; text-align: left; font-size: 14px; font-weight: 700; overflow-wrap: anywhere; }
 .card .open::after { content: ""; position: absolute; inset: 0; border-radius: 6px; }
@@ -150,10 +151,10 @@ main.wide { display: block; overflow-y: auto; } main.wide[hidden] { display: non
 .wide section { max-width: 720px; margin: 0 auto; padding: 32px 20px; display: flex; flex-direction: column; gap: 16px; border: 0; overflow: visible; font-size: 14px; line-height: 1.65; }
 a { color: var(--accent); }
 .map { margin: 8px 0; overflow-x: auto; } .map svg { display: block; width: 100%; min-width: 560px; } .map figcaption { margin-top: 12px; font-size: 12px; color: var(--dim); }
-.map rect { fill: var(--panel); stroke: #555; } .map path { fill: none; stroke: var(--dim); stroke-width: 1.5; } .map .tip { fill: var(--dim); stroke: none; }
+.map rect { fill: var(--panel); stroke: var(--faint); } .map path { fill: none; stroke: var(--dim); stroke-width: 1.5; } .map .tip { fill: var(--dim); stroke: none; }
 .map text { fill: var(--text); font-size: 13px; } .map text.dim { fill: var(--dim); font-size: 11.5px; } .map rect.yard { stroke: var(--accent); fill: none; } .map rect.group { fill: none; } .map rect.later { stroke-dasharray: 4 4; } .map text.yard { fill: var(--accent); font-weight: 700; font-size: 15px; }
 .fields.two { grid-template-columns: minmax(0, 1fr) 130px; }
-#notice { display: flex; align-items: center; gap: 8px 20px; padding: 8px 20px; background: #2a1d08; color: #f3c27a; }
+#notice { display: flex; align-items: center; gap: 8px 20px; padding: 8px 20px; background: var(--notice); color: var(--on-notice); }
 #notice[hidden] { display: none; } #notice span { flex: 1; white-space: pre-line; overflow-wrap: anywhere; }
 #fields { display: contents; } #path { overflow-wrap: anywhere; } .small { font-size: 11px; padding: 0 10px; }
 .seg { flex-wrap: wrap; } .tag.new { color: var(--accent); } .tag.gone { color: var(--bad); }

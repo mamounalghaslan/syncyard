@@ -15,6 +15,7 @@ from fake_hub import FakeHub
 from playwright.sync_api import Error, expect, sync_playwright
 from test_ratings import downloaded
 from test_ratings import page as hub_page
+from test_theme import NIGHT
 
 
 @pytest.fixture(scope="module")
@@ -95,6 +96,19 @@ def test_tabs(page):
     assert page.locator("#tabs button").all_inner_texts() == ["Runtimes", "Models", "Harnesses", "About"]
     expect(button(page, "Models", "#tabs")).to_have_attribute("aria-pressed", "true")
     expect(page.locator("#modelsPage")).to_be_visible()
+
+
+def test_the_page_follows_the_theme(page, web, tmp_path):
+    body, own = page.locator("body"), "rgb(15, 15, 15)"
+    expect(body).to_have_css("background-color", own)
+    web.app.theme = tmp_path / "colors.toml"
+    put(web.app.theme, NIGHT)
+    expect(body).to_have_css("background-color", "rgb(18, 18, 18)")
+    page.reload()
+    expect(body).to_have_css("background-color", "rgb(18, 18, 18)")
+    web.app.theme.unlink()
+    expect(body).to_have_css("background-color", own)
+    assert page.locator('link[href^="theme.css"]').count() == 1
 
 
 def test_wrong_value_blocks_saving(page):

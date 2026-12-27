@@ -16,6 +16,7 @@ from .command import CommandError, build, errors, home
 from .config import Broken, Store
 from .pi import Entry, HarnessError, Pi, Wanted, chosen
 from .ratings import HUB, Ratings
+from . import theme
 from .runner import Runner, RunnerError, Unit, find_program, gpu_memory, listeners, listening, ready, served_efforts, served_name, soon_served_name
 
 GPU_EVERY = 2  # seconds between looks at the GPU
@@ -27,10 +28,11 @@ class Refused(RuntimeError):
 
 
 class App:
-    def __init__(self, store: Store, runner: Runner, page: bool = True, hub: str = HUB):
+    def __init__(self, store: Store, runner: Runner, page: bool = True, hub: str = HUB, theme: Path | None = None):
         self.store, self.runner = store, runner
         self.ratings = Ratings(store.state / "ratings.json", hub)
         self.page = page  # whether Syncyard serves its own page
+        self.theme = theme  # the file with the colours it follows
         self._starting = threading.Lock()  # held while a start is being handled, so a second one is refused
         self._turn = threading.Lock()  # held while looking at the running model or changing it
         self._run: Unit | None = None  # the run being followed
@@ -213,7 +215,7 @@ class App:
 
     # ---- What the page shows
 
-    def state(self) -> dict:
+    def state(self, gpu: bool = True) -> dict:
         data, unit = self.store.data, self.runner.status()
         shown = {"state": "off", "model": "", "title": "", "version": "", "runtime": "", "port": 0, "page": "/", "since": 0,
                  "older": False, "canRestart": False, "log": [], "context": 0, "frontend": self.page}
@@ -233,8 +235,8 @@ class App:
         elif outside := self._outside(unit) or self._elsewhere(unit):
             shown |= {"state": "outside", "title": outside["model"]} | outside
         shown["page"] = data["runtimes"].get(shown["runtime"], {}).get("page", "/")
-        gpu = self._gpu_memory()
-        return shown | {"gpu": {"used": gpu[0], "total": gpu[1]} if gpu else None, "notice": self._notice,
+        memory = self._gpu_memory() if gpu else None
+        return shown | {"gpu": {"used": memory[0], "total": memory[1]} if memory else None, "notice": self._notice, "theme": theme.stamp(self.theme),
                         "configError": self.store.error, "canRestore": self.store.restorable, "ratings": self.ratings.progress(), "revision": self._current_revision()}
 
     def _gpu_memory(self) -> tuple[int, int] | None:

@@ -7,6 +7,7 @@ import sys
 import time
 from pathlib import Path
 
+from . import theme
 from .app import App
 from .config import OWN_PORT, Store
 from .runner import Runner, listening, ready
@@ -89,7 +90,7 @@ def main() -> None:
         return install(page=not options.no_page)
     if options.action == "uninstall":
         return uninstall()
-    app = App(Store(options.config, options.state), Runner(options.unit), page=not options.no_page)
+    app = App(Store(options.config, options.state), Runner(options.unit), page=not options.no_page, theme=theme.omarchy())
     try:
         server = serve(app, options.port)
     except OSError as e:
