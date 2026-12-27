@@ -999,3 +999,12 @@ def test_add_a_relative_model_directory(app, tmp_path, monkeypatch):
     for path in ("models", "~nosuchuser/models"):
         with pytest.raises(Refused, match="full path"):
             app.add_model_directory(path)
+
+
+def test_overview_lists_folders_nothing_opens(app):
+    folder = Path(app.store.data["modelDirectories"][0])
+    (folder / "speech").mkdir()
+    (folder / "speech" / "s.onnx").write_bytes(b"1234")
+    os.utime(folder / "speech" / "s.onnx", (0, 0))
+    app.rescan()
+    assert app.overview()["others"] == [{"folder": f"{folder}/speech", "title": "speech", "size": 4, "files": 1}]

@@ -40,11 +40,21 @@ class Found:
 
 
 @dataclass
+class Other:
+    """A folder or file that no runtime opens."""
+    folder: str
+    title: str
+    size: int
+    files: int
+
+
+@dataclass
 class Scan:
     models: list[Found]
     downloading: int
     unopened: int
     errors: dict[str, str] = field(default_factory=dict)  # by folder, for those that can't be read
+    others: list[Other] = field(default_factory=list)
 
 
 _headers: dict[tuple, dict | None] = {}
@@ -115,15 +125,18 @@ def scan(directory: Path, runtimes: dict, now: float) -> Scan:
 def scan_all(directories: list[str], runtimes: dict, now: float) -> Scan:
     """Scan folders as written in the setup file, giving full paths. A file counts once, where it is found first."""
     models, errors, images = [], {}, {}
-    listed, downloading, unopened = set(), set(), set()
+    listed, downloading, unopened, places = set(), set(), {}, []
     for written in directories:
-        found, arriving, unused = _scan(Path(home(written)), runtimes, now)
+        root = Path(home(written))
+        found, arriving, unused, files = _scan(root, runtimes, now)
         for problem in found.errors.values():
             errors[written] = problem
         downloading.update(map(os.path.realpath, arriving))
-        unopened.update(map(os.path.realpath, unused))
         top = written.rstrip("/")
+        for path in unused:
+            unopened.setdefault(os.path.realpath(path), (path, root, top, files))
         for model in found.models:
+            places.append(root / model.file)
             file = f"{top}/{model.file}"
             if real(file) in listed:
                 continue
@@ -133,15 +146,43 @@ def scan_all(directories: list[str], runtimes: dict, now: float) -> Scan:
                 image = f"{top}/{inside}"
                 companions[key] = images.setdefault(real(image), image)
             models.append(replace(model, file=file, companions=companions))
-    return Scan(models, len(downloading), len(unopened), errors)
+    others = _others(unopened.values(), places, {real(written) for written in directories})
+    return Scan(models, len(downloading), len(unopened), errors, others)
 
 
-def _scan(directory: Path, runtimes: dict, now: float) -> tuple[Scan, set[Path], list[Path]]:
-    """One folder's scan, with the files that are downloading and those nothing opens."""
+def _others(unopened, models: list[Path], listed: set[str]) -> list[Other]:
+    """The files nothing opens, as one item for each topmost folder that holds no runnable model."""
+    own = {model.parent for model in models if os.path.realpath(model.parent) not in listed}
+    holding = {folder for model in models for folder in model.parents}
+    items: dict[Path, tuple] = {}
+    for path, root, top, files in unopened:
+        if own.intersection(path.parents):
+            continue
+        below = reversed(path.relative_to(root).parents[:-1])  # the folders on the way down to it
+        item = next((root / folder for folder in below if root / folder not in holding), path)
+        items.setdefault(item, (root, top, files, []))[3].append(path)
+    others = []
+    for item, (root, top, files, unused) in items.items():
+        folder = f"{top}/{item.relative_to(root)}"
+        try:
+            folder.encode()
+        except UnicodeEncodeError:
+            continue  # a name that isn't text can't be shown
+        sizes = {os.path.realpath(p): s.st_size for p, s in files.items() if p == item or item in p.parents}
+        for path in unused:
+            if path not in files and os.path.exists(path):  # one whose name isn't text
+                sizes[os.path.realpath(path)] = os.path.getsize(path)
+        title = item.stem if item == unused[0] else item.name
+        others.append(Other(folder, title, sum(sizes.values()), len(unused)))
+    return sorted(others, key=lambda other: other.title.casefold())
+
+
+def _scan(directory: Path, runtimes: dict, now: float) -> tuple[Scan, set[Path], list[Path], dict[Path, os.stat_result]]:
+    """One folder's scan, with the files that are downloading, those nothing opens and all of them."""
     try:
         os.listdir(directory)
     except OSError as e:
-        return Scan([], 0, 0, {str(directory): f"The model directory can't be read: {e.strerror}"}), set(), []
+        return Scan([], 0, 0, {str(directory): f"The model directory can't be read: {e.strerror}"}), set(), [], {}
     files, unnamed = _files(directory)
     downloading = {p for p, s in files.items() if p.suffix in UNFINISHED or 0 <= now - s.st_mtime < SETTLED}
     downloading = {p for p in downloading if p.suffix in UNFINISHED + WEIGHTS or openers(p, runtimes)}
@@ -191,7 +232,7 @@ def _scan(directory: Path, runtimes: dict, now: float) -> tuple[Scan, set[Path],
     unopened = [p for p in files if p.suffix in WEIGHTS and p not in used and p not in downloading
                 and not (PART.search(p.stem) and any(p.parent == d.parent for d in downloading))]
     unopened += unnamed
-    return Scan(models, len(downloading), len(unopened)), downloading, unopened
+    return Scan(models, len(downloading), len(unopened)), downloading, unopened, files
 
 
 def openers(path: Path, runtimes: dict) -> list[str]:

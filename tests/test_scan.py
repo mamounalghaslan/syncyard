@@ -47,6 +47,12 @@ def run(models: Path) -> Scan:
     return scan(models, {"r": {"opens": ["*.gguf"], "command": ["r", "{file}"]}}, NOW)
 
 
+def weights(path: Path, size: int) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(bytes(size))
+    old(path)
+
+
 def names(s: Scan) -> list[str]:
     return [m.file for m in s.models]
 
@@ -320,3 +326,52 @@ def test_an_image_file_reached_twice_stays_at_its_first_place(tmp_path):
     (b / "mmproj-F16.gguf").symlink_to(a / "mmproj-F16.gguf")
     s = scan_all([str(a), str(b)], RUNTIMES, NOW)
     assert [m.companions for m in s.models] == [{"mmproj": f"{a}/mmproj-F16.gguf"}] * 2
+
+
+def test_folders_nothing_opens_are_one_item_each(tmp_path):
+    root = tmp_path / "m"
+    gguf(root / "fam" / "chat" / "chat.gguf", **MODEL)
+    gguf(root / "fam" / "chat" / "extra" / "side.gguf", **{"general.architecture": "x"})  # in a model's own folder: left out
+    weights(root / "fam" / "image" / "vae" / "v.safetensors", 10)
+    weights(root / "fam" / "image" / "unet" / "u.safetensors", 20)
+    (root / "fam" / "image" / "notes.txt").write_text("12345")
+    weights(root / "Voice" / "tts" / "t.pt", 1)
+    weights(root / "Voice" / "tts" / "voices" / "a.pt", 1)
+    weights(root / "loose.onnx", 7)
+    s = scan_all([str(root)], RUNTIMES, NOW)
+    assert [(o.title, o.files, o.size) for o in s.others] == [("image", 2, 35), ("loose", 1, 7), ("Voice", 2, 2)]
+    assert [o.folder for o in s.others] == [f"{root}/fam/image", f"{root}/loose.onnx", f"{root}/Voice"]
+    assert s.unopened == 6
+
+
+def test_a_model_at_the_top_hides_nothing(tmp_path):
+    root = tmp_path / "m"
+    gguf(root / "m.gguf", **MODEL)
+    weights(root / "other" / "x.pt", 1)
+    assert [o.title for o in scan_all([str(root)], RUNTIMES, NOW).others] == ["other"]
+
+
+def test_a_file_beside_a_model_folder_is_its_own_item(tmp_path):
+    root = tmp_path / "m"
+    gguf(root / "fam" / "chat" / "chat.gguf", **MODEL)
+    weights(root / "fam" / "x.pt", 3)
+    assert [(o.title, o.folder, o.size) for o in scan_all([str(root)], RUNTIMES, NOW).others] == [("x", f"{root}/fam/x.pt", 3)]
+
+
+def test_a_listed_folder_is_no_models_own_folder(tmp_path):
+    root = tmp_path / "m"
+    gguf(root / "in" / "m.gguf", **MODEL)
+    weights(root / "in" / "tts" / "t.pt", 1)
+    s = scan_all([str(root), str(root / "in")], RUNTIMES, NOW)
+    assert [o.folder for o in s.others] == [f"{root}/in/tts"] and s.unopened == 1
+
+
+def test_a_linked_file_adds_its_size_once(tmp_path):
+    root = tmp_path / "m"
+    weights(root / "hub" / "blobs" / "data", 10)
+    (root / "hub" / "snapshot").mkdir()
+    (root / "hub" / "snapshot" / "w.safetensors").symlink_to(root / "hub" / "blobs" / "data")
+    weights(root / "hub" / "blobs" / "w.pt", 5)
+    (root / "hub" / "snapshot" / "again.pt").symlink_to(root / "hub" / "blobs" / "w.pt")
+    s = scan_all([str(root)], RUNTIMES, NOW)
+    assert [(o.title, o.files, o.size) for o in s.others] == [("hub", 2, 15)] and s.unopened == 2

@@ -8,6 +8,7 @@ import threading
 import time
 from collections.abc import Iterator
 from contextlib import contextmanager
+from dataclasses import asdict
 from pathlib import Path
 
 from . import scan as scanner
@@ -261,7 +262,7 @@ class App:
         return {"configFile": str(self.store.path),
                 "modelDirectories": [{"path": path, "error": self._scan.errors.get(path, "")} for path in data["modelDirectories"]],
                 "unopened": self._scan.unopened, "downloading": self._scan.downloading, "runtimes": runtimes, "models": models,
-                "harnesses": {"pi": pi}}
+                "others": [asdict(other) for other in self._scan.others], "harnesses": {"pi": pi}}
 
     def _version_text(self, runtime: dict) -> str:
         command = [home(item) for item in runtime.get("versionCommand", [])]
