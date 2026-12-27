@@ -501,7 +501,7 @@ def test_unreadable_directory_keeps_everything(app):
 def test_add_model_directory(app, tmp_path):
     first = app.store.data["modelDirectories"][0]
     for missing in (str(tmp_path / "gone"), " "):
-        with pytest.raises(Refused, match="isn't a directory"):
+        with pytest.raises(Refused, match="isn't a folder"):
             app.add_model_directory(missing)
     (tmp_path / "other").mkdir()
     (tmp_path / "other/c.fake").touch()
@@ -749,7 +749,7 @@ def test_change_of_a_folder_listed_through_a_link_keeps_versions_and_pi_links(ap
 
 
 @pytest.mark.parametrize("old,new,why", [("{tmp}/elsewhere", "{tmp}/moved", "isn't one of your model folders"),
-                                         ("{folder}", "{tmp}/nowhere", "isn't a directory"), ("{folder}", "moved", "full path")])
+                                         ("{folder}", "{tmp}/nowhere", "isn't a folder"), ("{folder}", "moved", "full path")])
 def test_change_refuses(app, tmp_path, old, new, why):
     folder = app.store.data["modelDirectories"][0]
     (tmp_path / "moved").mkdir()

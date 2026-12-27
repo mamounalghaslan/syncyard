@@ -338,7 +338,7 @@ def test_every_folder_is_named(page, web, tmp_path):
     change(web, lambda d: d["modelDirectories"].append(gone))
     expect(page.locator("#found")).to_have_text("2 models in 2 folders")
     page.reload()
-    expect(page.locator("#notice")).to_contain_text(f"{gone}: The model directory can't be read")
+    expect(page.locator("#notice")).to_contain_text(f"{gone}: The model folder can't be read")
     expect(page.locator("#cards .card")).to_have_count(2)
 
 
@@ -513,6 +513,8 @@ def test_about(page, web):
     expect(page.locator("#a-path")).to_have_text(str(web.app.store.path))
     expect(page.get_by_role("link", name="github.com/mamounalghaslan/syncyard")).to_be_visible()
     expect(page.locator("#map-runtime-0")).to_contain_text("fake :")
+    expect(page.locator("#aboutPage")).to_contain_text("Your models can be in one folder or several")
+    expect(page.locator("#aboutPage")).not_to_contain_text(re.compile("single directory|one for all models"))
 
 
 @pytest.fixture
@@ -539,7 +541,7 @@ def test_first_run(nothing, tmp_path):
     page = nothing
     expect(page.locator("#folders h2")).to_have_text("Where are your models?")
     add_folder(page, tmp_path / "nope")
-    expect(page.locator("#fo-error")).to_contain_text("isn't a directory")
+    expect(page.locator("#fo-error")).to_contain_text("isn't a folder")
     expect(page.locator("#fo-path")).to_have_value(str(tmp_path / "nope"))
     add_folder(page, tmp_path / "models")
     expect(page.locator("#fo-list > *")).to_have_count(1)
@@ -568,7 +570,7 @@ def test_first_run_without_a_folder(nothing, tmp_path):
 def test_done_adds_what_was_typed(nothing, tmp_path):
     nothing.locator("#fo-path").fill(str(tmp_path / "nope"))
     button(nothing, "Done", "#folders").click()
-    expect(nothing.locator("#fo-error")).to_contain_text("isn't a directory")
+    expect(nothing.locator("#fo-error")).to_contain_text("isn't a folder")
     nothing.locator("#fo-path").fill(str(tmp_path / "more"))
     button(nothing, "Done", "#folders").click()
     expect(nothing.locator("#folders")).to_be_hidden()
@@ -1129,7 +1131,7 @@ def test_folders(page, web, tmp_path):
     expect(rows).to_have_count(2)
     expect(rows.first).to_contain_text(str(folder))
     expect(rows.first).to_contain_text("2 models")
-    expect(rows.last).to_contain_text("The model directory can't be read")
+    expect(rows.last).to_contain_text("The model folder can't be read")
     expect(page.locator("#fo-more")).to_have_text("1 file is still arriving. No runtime opens 1 file.")
     page.keyboard.press("Escape")
     expect(page.locator("#folders")).to_be_hidden()
@@ -1141,7 +1143,7 @@ def test_add_a_folder(page, tmp_path):
     rows = folders(page)
     expect(page.locator("#folders h2")).to_have_text("Model folders")
     add_folder(page, tmp_path / "nope")
-    expect(page.locator("#fo-error")).to_contain_text("isn't a directory")
+    expect(page.locator("#fo-error")).to_contain_text("isn't a folder")
     expect(page.locator("#fo-path")).to_have_value(str(tmp_path / "nope"))
     expect(rows).to_have_count(1)
     add_folder(page, tmp_path / "more")
@@ -1159,7 +1161,7 @@ def test_change_a_folder(page, web, tmp_path):
     expect(page.locator("#askInput")).to_have_value(str(old))
     page.locator("#askInput").fill(str(new))
     answer(page, "Change")
-    expect(page.locator("#askText")).to_contain_text("isn't a directory")
+    expect(page.locator("#askText")).to_contain_text("isn't a folder")
     expect(page.locator("#askInput")).to_have_value(str(new))
     answer(page, "Cancel")
     expect(page.locator("#folders")).to_be_visible()
@@ -1206,7 +1208,7 @@ def test_notices_about_folders_hide_nothing(page, web, tmp_path):
     web.app._notice = "Something else to know."
     page.reload()
     notice = page.locator("#notice")
-    expect(notice).to_contain_text(f"{tmp_path}/gone: The model directory can't be read")
+    expect(notice).to_contain_text(f"{tmp_path}/gone: The model folder can't be read")
     expect(notice).to_contain_text("Something else to know.")
     button(page, "About", "#tabs").click()
     button(page, "Folders", "#notice").click()

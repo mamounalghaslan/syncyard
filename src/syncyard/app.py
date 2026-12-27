@@ -513,14 +513,14 @@ class App:
         if path and not Path(home(path)).is_absolute():
             raise Refused("Write the full path, starting with / or ~/.")
         if not path or not Path(home(path)).is_dir():
-            raise Refused(f"{path or 'That'} isn't a directory on this PC.")
+            raise Refused(f"{path or 'That'} isn't a folder on this PC.")
         return path.rstrip("/") or "/"
 
     def add_model_directory(self, path: str) -> None:
         path = self._directory(path)
         with self._edit() as data:
             if scanner.real(path) in map(scanner.real, data["modelDirectories"]):
-                raise Refused(f"{path} is already one of your model directories.")
+                raise Refused(f"{path} is already one of your model folders.")
             data["modelDirectories"].append(path)
         self.rescan()
 

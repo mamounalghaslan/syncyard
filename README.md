@@ -11,10 +11,10 @@ Some tools run models, and others edit harness settings. With one of each, detai
 With Syncyard you:
 
 1. Download a model into one of your model folders. Syncyard finds it and matches it to a runtime that can open it.
-2. Pick settings, save them under a name, and press Start.
-3. Add it to your harness once. From then on, every Start keeps the harness right: address, context size and image support.
+2. Open its card, pick settings, save them under a name, and press Load.
+3. Add it to your harness once. From then on, every Load keeps the harness right: address, context size and image support.
 
-Nothing loads until you press Start.
+Nothing loads until you press Load.
 
 ## How it works
 
@@ -22,9 +22,18 @@ Nothing loads until you press Start.
 
 Syncyard is a small Python service with a plain web page, and no dependencies. A running model is its own systemd unit, so closing Syncyard interrupts nothing.
 
-Your models can be in several folders, also on different drives; subfolders are fine. Syncyard never moves, renames or deletes anything there. When a drive isn't connected, its models keep their settings and versions, and can be started again once it is back.
+Your models can be in several folders, also on different drives; subfolders are fine. Syncyard never moves, renames or deletes anything there. When a drive isn't connected, its models keep their settings and versions, and can be loaded again once it is back.
 
-A model server that you started yourself is noticed: Syncyard shows it, and never stops it. While one is on a runtime's port, Syncyard starts no model.
+A model server that you started yourself is noticed: Syncyard shows it, and never stops it. While one is on a runtime's port, Syncyard loads no model.
+
+## The Models page
+
+Every model is a card. Click one to see its settings and saved versions beside the others, and to load or unload it. Loading a model unloads the one that runs.
+
+- Sort the cards by name, size or rating, and group them by family: the first folder below your model folder.
+- Open a model and press the star beside its name, or beside one of its versions, to keep it among your favorites.
+- The rating is the number of likes of the Hugging Face page a model was downloaded from. It is known only for models downloaded with Hugging Face's own tools, and changes only when you press **Refresh ratings**.
+- The button that says how many models and folders there are opens the list of folders.
 
 ## Install
 
@@ -35,7 +44,7 @@ uv tool install git+https://github.com/mamounalghaslan/syncyard
 syncyard install
 ```
 
-Then open <http://127.0.0.1:9930>. The first time, it asks where your models are. To add more folders, list them under `modelDirectories` in the setup file.
+Then open <http://127.0.0.1:9930>. The first time, it asks where your models are. You can add, change and remove folders later on the Models page. Removing one only takes its cards off the page: nothing on the disk is touched, and the settings are back when you add it again.
 
 `syncyard install` makes a service that starts when you log in; `syncyard uninstall` removes it. To try it without a service, run `syncyard`.
 
@@ -48,7 +57,8 @@ If you only want the backend, for a page or widget of your own, use `syncyard in
 Everything Syncyard knows is in `~/.config/syncyard/syncyard.json`: model folders, runtimes, models with their saved versions, and harnesses. The page edits this file, and so can you, a script or an agent.
 
 - A change is picked up within about two seconds and checked first. If it has a mistake, Syncyard keeps using the last good one and tells you what is wrong.
-- `modelDirectories` is a list of full paths, and every model's `file` and `companions` are full paths too. A path can start with `~/`. If you move a folder, the [`change` address of the API](docs/api.md#apimodel-directorieschange) rewrites the paths of its models.
+- `modelDirectories` is a list of full paths, and every model's `file` and `companions` are full paths too. A path can start with `~/`. If you move a folder, press **Change** beside it in the list of folders, or use the [`change` address of the API](docs/api.md#apimodel-directorieschange). Both rewrite the paths of its models.
+- `"favorite": true` on a model or a version gives it a star.
 - A file from version 0.1, with one model directory, is upgraded when it is first read. A copy of the old one is kept with the others.
 - Editing the file never starts or stops a model, and never changes a harness. The page shows what is out of date, and you decide when to apply it.
 - The last 20 copies are kept in `~/.local/state/syncyard/`.
@@ -106,6 +116,7 @@ Each harness is one small piece of code, like [pi.py](src/syncyard/pi.py).
 
 - Linux with systemd 254 (2023) or newer only.
 - One model runs at a time.
+- Syncyard goes online for one thing only: when you press Refresh ratings, it asks Hugging Face for the likes of the pages your models came from. It sends their names and revisions, and no account.
 - It can be reached from this PC only, and so can the servers it starts with the included descriptions.
 - Only the account that runs Syncyard can use its page. The model servers have no such check, so other accounts on the same PC can send requests to a running model.
 - GPU memory is shown for NVIDIA cards only.

@@ -222,7 +222,7 @@ def _scan(directory: Path, runtimes: dict, now: float) -> tuple[Scan, set[Path],
     try:
         os.listdir(directory)
     except OSError as e:
-        return Scan([], 0, 0, {str(directory): f"The model directory can't be read: {e.strerror}"}), set(), [], {}
+        return Scan([], 0, 0, {str(directory): f"The model folder can't be read: {e.strerror}"}), set(), [], {}
     files, unnamed = _files(directory)
     downloading = {p for p, s in files.items() if p.suffix in UNFINISHED or 0 <= now - s.st_mtime < SETTLED}
     downloading = {p for p in downloading if p.suffix in UNFINISHED + WEIGHTS or openers(p, runtimes)}
