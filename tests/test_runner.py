@@ -1,3 +1,4 @@
+import json
 import os
 import subprocess
 import sys
@@ -61,6 +62,18 @@ def test_log_survives_a_clean_exit(runner, config):
     invocation = runner.start(build(config, "a", "fake", {"fail": 0}, []), "a", "First", "fake")
     wait(lambda: runner.status().state == "off")
     wait(lambda: "boom" in runner.log(invocation))
+
+
+def test_a_long_log_is_cut(runner, monkeypatch):
+    long = "x" * 100_000 + "\n"
+    monkeypatch.setattr("syncyard.runner.subprocess.run", lambda *_, **__: subprocess.CompletedProcess([], 0, long * 30 + "the end\n"))
+    log = runner.log("some-run")
+    assert len(log) == 20 and log[-1] == "the end" and log[0] == "x" * 1000
+
+
+def test_a_long_name_is_cut(monkeypatch):
+    monkeypatch.setattr("syncyard.runner._get", lambda *_: (200, json.dumps({"data": [{"id": "n" * 100_000}]}).encode()))
+    assert served_name(1) == "n" * 500
 
 
 def test_one_at_a_time(runner, config):

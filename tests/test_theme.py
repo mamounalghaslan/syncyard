@@ -1,3 +1,5 @@
+from pathlib import Path
+
 import pytest
 
 from syncyard import theme
@@ -58,9 +60,29 @@ def test_no_usable_theme_changes_nothing(colours, text):
     assert colours(text) == {}
 
 
-def test_an_odd_colour_is_left_out(colours):
+def test_an_odd_or_missing_colour_is_the_page_s_own(colours):
     found = colours(NIGHT.replace("#f7768e", "url(x)"))
-    assert "--bad" not in found and found["--good"] == "#9ece6a"
+    assert found["--bad"] == "#e07a7a" and found["--good"] == "#9ece6a" and found["--rt-5"] == "#ffb38a"
+
+
+def contrast(a: str, b: str) -> float:
+    def light(colour):
+        parts = (p / 255 for p in bytes.fromhex(colour[1:]))
+        return sum(share * (p / 12.92 if p <= .04045 else ((p + .055) / 1.055) ** 2.4) for share, p in zip((.2126, .7152, .0722), parts))
+    low, high = sorted((light(a), light(b)))
+    return (high + .05) / (low + .05)
+
+
+PALE = NIGHT.replace("dark", "light").replace("#121212", "#eff1f5").replace("#d9dffa", "#4c4f69").replace("#ad8ee6", "#ea76cb").replace("#9ece6a", "#40a02b")
+THEMES = {"night": NIGHT, "pale": PALE} | {p.parent.name: p.read_text() for p in Path("/usr/share/omarchy/themes").glob("*/colors.toml")}
+
+
+@pytest.mark.parametrize("name", THEMES)
+def test_text_can_be_read_in_every_theme(colours, name):
+    found = colours(THEMES[name])
+    for colour in ("--text", "--dim", "--accent", "--bad", "--good", *(f"--rt-{i}" for i in range(6))):
+        assert contrast(found[colour], found["--panel"]) >= 4.5 <= contrast(found[colour], found["--bg"]), colour
+    assert contrast(found["--on-accent"], found["--accent"]) >= 4.5
 
 
 def test_missing(tmp_path):

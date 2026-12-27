@@ -8,8 +8,10 @@ LARGEST = 64_000  # bytes; a theme has about one
 COLOUR = re.compile(r"#[0-9a-fA-F]{6}")
 # How far each shade lies from the background towards the text
 SHADES = {"--panel": .04, "--raised": .12, "--line": .17, "--faint": .33, "--hover": .44, "--dim": .65}
-OTHERS = {"--bad": "red", "--good": "green", "--rt-0": "magenta", "--rt-1": "cyan", "--rt-2": "blue", "--rt-3": "bright_magenta",
-          "--rt-4": "yellow", "--rt-5": "orange"}
+# What the theme calls each other colour, and the page's own for a theme without it, as in style.css
+OTHERS = {"--bad": ("red", "#e07a7a"), "--good": ("green", "#2ee6c0"), "--rt-0": ("magenta", "#b9a6ff"), "--rt-1": ("cyan", "#2ee6c0"),
+          "--rt-2": ("blue", "#7cc4ff"), "--rt-3": ("bright_magenta", "#f2a7d0"), "--rt-4": ("yellow", "#d5d36a"), "--rt-5": ("orange", "#ffb38a")}
+READABLE = 4.5  # the contrast WCAG asks for; a terminal's colours often have less
 
 
 def omarchy() -> Path:
@@ -39,11 +41,19 @@ def css(path: Path | None) -> str:
     colours = {k: v for k, v in data.items() if isinstance(v, str) and COLOUR.fullmatch(v)}
     if not {"background", "foreground", "accent"} <= colours.keys():
         return ""
-    back, text, accent = colours["background"], colours["foreground"], colours["accent"]
+    back, text = colours["background"], colours["foreground"]
+    shades = {name: _mix(back, text, part) for name, part in SHADES.items()}
+
+    def readable(colour: str) -> str:
+        """The colour, moved as little towards the text's as it takes to read it on the page and on its panels."""
+        steps = (_mix(colour, text, step / 20) for step in range(21))
+        return next((c for c in steps if min(_contrast(c, back), _contrast(c, shades["--panel"])) >= READABLE), text)
+
+    accent = readable(colours["accent"])
     found = {"color-scheme": "light" if _brightness(back) > _brightness(text) else "dark", "--bg": back, "--text": text, "--accent": accent,
              "--on-accent": "#0d0d0d" if _brightness(accent) > .18 else "#ffffff", "--notice": _mix(back, accent, .15), "--on-notice": text}
-    found |= {name: _mix(back, text, part) for name, part in SHADES.items()}
-    found |= {name: colours[key] for name, key in OTHERS.items() if key in colours}
+    found |= shades | {"--dim": readable(shades["--dim"])}
+    found |= {name: readable(colours.get(key, own)) for name, (key, own) in OTHERS.items()}
     return ":root {\n" + "".join(f"  {name}: {value};\n" for name, value in found.items()) + "}\n"
 
 
@@ -53,6 +63,11 @@ def _parts(colour: str) -> list[int]:
 
 def _mix(a: str, b: str, part: float) -> str:
     return "#" + "".join(f"{round(x + (y - x) * part):02x}" for x, y in zip(_parts(a), _parts(b)))
+
+
+def _contrast(a: str, b: str) -> float:
+    dark, light = sorted((_brightness(a), _brightness(b)))
+    return (light + .05) / (dark + .05)
 
 
 def _brightness(colour: str) -> float:

@@ -15,6 +15,9 @@ from .scan import EFFORT_NAMES
 LOCAL = "127.0.0.1"
 
 
+LONGEST_LINE, LONGEST_NAME = 1000, 500  # characters; what other programs write can be any length
+
+
 class RunnerError(RuntimeError):
     """Why a model can't be started or stopped; the message is shown to the user."""
 
@@ -84,8 +87,9 @@ class Runner:
     def log(self, invocation: str, lines: int = 20) -> list[str]:
         if not invocation:
             return []
-        return subprocess.run(["journalctl", "--user", f"_SYSTEMD_INVOCATION_ID={invocation}", "-o", "cat", "-n", str(lines), "--no-pager", "-q"],
-                              capture_output=True, text=True, errors="replace").stdout.splitlines()
+        shown = subprocess.run(["journalctl", "--user", f"_SYSTEMD_INVOCATION_ID={invocation}", "-o", "cat", "-n", str(lines), "--no-pager", "-q"],
+                               capture_output=True, text=True, errors="replace").stdout
+        return [line[:LONGEST_LINE] for line in shown.splitlines()[-lines:]]
 
 
 def _get(port: int, path: str, timeout: float = 2) -> tuple[int, bytes] | None:
@@ -166,7 +170,7 @@ def listeners(names: set[str], proc: Path = Path("/proc")) -> list[tuple[str, in
 def served_name(port: int, timeout: float = 2) -> str | None:
     answer = _get(port, "/v1/models", timeout)
     try:
-        return str(json.loads(answer[1])["data"][0]["id"])
+        return str(json.loads(answer[1])["data"][0]["id"])[:LONGEST_NAME]
     except (TypeError, ValueError, LookupError):
         return None
 
