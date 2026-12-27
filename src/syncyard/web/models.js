@@ -1,9 +1,9 @@
-// The Models page: the list, the settings of one model, its versions, and what a harness knows about it.
-import { $, act, api, askText, chooseDirectory, data, difference, el, leave, quote, refresh, register, runtimeClass, size, state } from "./app.js"
+// The open card of the Models page: the settings of one model, its versions, and what a harness knows about it.
+import { $, act, api, askText, data, difference, el, focusOn, keepFocus, leave, quote, refresh, register, runtimeClass, size, state } from "./app.js"
+import { cardOf, drawCards, gone, isOn, pressed, runtimesOf } from "./cards.js"
 
 const EXTRA = "extraArguments"
-let filter = "" // a runtime's name, or every one
-let name = "", runtime = "", version = "" // what is open; without a version, the newest
+let name = "", runtime = "", version = "" // what is open, if anything; without a version, the newest
 let form = {} // what is in the fields, as text
 let base = {} // what it was before anyone typed
 let errors = {}, command = []
@@ -88,22 +88,39 @@ async function check() {
 // ---- Drawing
 
 export function openModel(n, rt, v) {
-  const m = data.models.find(x => x.name === n)
+  const m = data.models.find(x => x.name === n), other = n !== name
   name = n
   version = v ?? (m.versions.find(x => x.name === m.current && (!rt || x.runtime === rt)) ?? m.versions.findLast(x => !rt || x.runtime === rt))?.name ?? ""
   runtime = rt ?? m.versions.find(x => x.name === version).runtime
   undo()
+  if (other) $("details").scrollTop = 0
+  if (!$("shelf").offsetParent) $("close").focus() // in a narrow window the open card takes the shelf's place
+}
+
+export function closeModel() {
+  const title = cardOf(name)?.title
+  name = ""
+  draw()
+  focusOn("model " + title)
+}
+
+// A card was clicked: open it, or close it if it's the open one
+function pick(n, rt, v) {
+  const closes = !v && cardOf(name)?.files.some(m => m.name === n)
+  return leave(() => closes ? closeModel() : openModel(n, rt, v))
 }
 
 function draw() {
-  drawList()
-  if (!model()) {
-    const first = data.models.find(isOn) ?? data.models.find(m => !m.missing) ?? data.models[0]
-    $("model").hidden = $("side").hidden = !first
-    if (first) openModel(first.name)
-    return
-  }
-  if (!data.runtimes[runtime]) return openModel(name)
+  if (name && !model()) name = "" // hidden meanwhile, or its folder was removed
+  if (name && !data.runtimes[runtime]) return openModel(name)
+  $("details").hidden = !name
+  $("modelsPage").classList.toggle("open", !!name)
+  keepFocus(drawAll)
+}
+
+function drawAll() {
+  drawCards(name, pick)
+  if (!name) return
   if (versions().length && open().name !== version) version = open().name
   // What was typed stays; everything else follows the setup file
   const typing = compare(base, form).map(([k]) => [k, form[k]])
@@ -114,53 +131,11 @@ function draw() {
   drawFiles(); drawFields(); drawVersions(); drawHarness(); mark(); check()
 }
 
-const groups = () => Map.groupBy(data.models, m => m.title)
-const runtimesOf = m => [...new Set([...m.runtimes, ...m.versions.map(v => v.runtime)])]
-const isOn = m => m.name === state.model && ["loading", "running"].includes(state.state)
-
-function pressed(b, key, on, go) {
-  b.dataset.key = key
-  b.setAttribute("aria-pressed", on)
-  b.onclick = go
-  return b
-}
-
-function drawList() {
-  if (filter && !data.runtimes[filter]) filter = ""
-  $("filter").replaceChildren(...["", ...Object.keys(data.runtimes)].map(rt =>
-    pressed(el("button", rt || "All"), "filter " + rt, rt === filter, () => { filter = rt; drawList() })))
-  const q = $("search").value.trim().toLowerCase()
-  const some = [...groups()].filter(([title, all]) => (title + " " + all.map(m => m.name).join(" ")).toLowerCase().includes(q)
-    && (!filter || all.some(m => runtimesOf(m).includes(filter))))
-  $("list").replaceChildren(...some.map(([title, all]) => {
-    const b = el("button"), info = el("small"), mark = all.every(m => m.missing) ? ["file missing", "gone"] : all.some(m => m.new) ? ["new", "new"] : null
-    b.dataset.key = "model " + title
-    b.setAttribute("aria-current", all.some(m => m.name === name))
-    b.append(el("span", (all.some(isOn) ? "● " : "") + title), el("small", size(Math.max(...all.map(m => m.size))), "dim"))
-    ;[...new Set(all.flatMap(runtimesOf))].forEach((rt, i) => info.append(i ? "  " : "", el("span", rt, runtimeClass(rt))))
-    b.append(info)
-    if (mark) b.append(el("small", mark[0], "tag " + mark[1]))
-    b.onclick = () => leave(() => {
-      const m = all.find(x => runtimesOf(x).includes(filter)) ?? all.find(x => !x.missing) ?? all[0]
-      openModel(m.name, filter || undefined)
-    })
-    return b
-  }))
-  if (!some.length) $("list").append(el("span", data.models.length ? "No model matches." : "No models yet.", "dim"))
-  if (!data.modelDirectories.length) {
-    const b = el("button", "Choose a model directory")
-    b.onclick = chooseDirectory
-    $("list").replaceChildren(b)
-  }
-  const more = [data.downloading && `${data.downloading} still downloading.`, data.unopened && `${data.unopened} other files there aren't models your runtimes can open.`]
-  $("found").textContent = data.modelDirectories.length ? [`Models in ${data.modelDirectories.map(d => d.path).join(", ")}.`, ...more.filter(Boolean)].join(" ") : ""
-}
-
 function drawFiles() {
-  const choices = groups().get(model().title).flatMap(m => runtimesOf(m).map(rt => [m, rt]))
+  const choices = cardOf(name).files.flatMap(m => runtimesOf(m).map(rt => [m, rt]))
   $("files").replaceChildren(...choices.map(([m, rt]) => {
     const b = pressed(el("button"), `file ${m.name} ${rt}`, m.name === name && rt === runtime, () => leave(() => openModel(m.name, rt)))
-    b.append(el("span", rt, runtimeClass(rt)), el("span", `${m.name} · ${m.missing ? "file missing" : size(m.size)}`))
+    b.append(el("span", rt, runtimeClass(rt)), el("span", `${m.name} · ${gone(m) || size(m.size)}`))
     return b
   }))
 }
@@ -225,7 +200,7 @@ function drawHarness() {
     if (!h.linked) line("Pi has this model, but Syncyard doesn't keep it up to date.")
     h.differences.forEach(d => line(difference(d)))
     const now = (m.versions.find(v => v.name === m.current) ?? m.versions.at(-1)).told, next = open()?.told ?? now
-    const later = [["port", "Port"], ["context", "Context"], ["images", "Images"]].filter(([k]) => now[k] !== next[k])
+    const later = [["port", "Port"], ["context", "Context"], ["images", "Images"]].filter(([k]) => now[k] !== next[k] && !now.guessed.includes(k) && !next.guessed.includes(k))
       .map(([k, name]) => difference({ field: name, from: now[k], to: next[k] }))
     if (h.linked && later.length) line("Starting this version changes Pi. " + later.join(", "))
     else if (h.linked) line("Kept right each time you start this model. Pi keeps its own temperature and thinking settings.")
@@ -245,6 +220,7 @@ const written = argv => argv.map((a, i) => (i ? a.startsWith("-") ? " \\\n  " : 
 
 // Colours, error texts and buttons that follow every keystroke
 function mark() {
+  if (!model()) return // closed meanwhile
   const changed = changes().map(([k]) => k), why = blocked(), none = !versions().length
   for (const k of Object.keys(form)) {
     const input = $("f-" + k)
@@ -260,11 +236,17 @@ function mark() {
   $("cmd").textContent = written(command)
   $("start").textContent = current ? state.state === "loading" ? "Loading" : "Running" : unsaved ? "Save and start" : "Start"
   $("start").disabled = busy || current || model().missing || !!why || state.state === "loading"
-  $("hint").textContent = model().missing ? "The file is missing, so this model can't start." : why
+  $("hint").textContent = model().away ? `Its folder isn't connected, so this model can't be loaded: ${model().folder}`
+    : model().missing ? "The file is missing, so this model can't start." : why
     || (!current && state.state === "running" ? `Starting stops ${state.title} on ${state.runtime}.` : "")
 }
 
-$("search").oninput = drawList
+$("close").onclick = () => leave(closeModel)
+document.addEventListener("keydown", e => {
+  if (e.key !== "Escape" || !name || $("modelsPage").hidden || document.querySelector("dialog[open]") || e.target.type === "search" && e.target.value) return
+  e.preventDefault() // or it would also close the question that this may ask
+  leave(closeModel)
+})
 $("name").oninput = mark
 $("undo").onclick = undo
 $("save").onclick = save

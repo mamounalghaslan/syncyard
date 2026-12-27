@@ -31,7 +31,8 @@ def page(browser, web):
     page.on("pageerror", lambda e: wrong.append(str(e)))
     page.on("console", lambda m: wrong.append(m.text) if m.type == "error" and "Failed to load resource" not in m.text else None)
     page.goto(f"http://127.0.0.1:{web.server_address[1]}/")
-    expect(page.locator("#title")).to_have_text("A")
+    expect(page.locator("#cards .card")).to_have_count(2)
+    open_card(page, "A")
     yield page
     page.close()
     assert wrong == []
@@ -50,6 +51,16 @@ def change(web, edit) -> None:
 
 def button(page, name, inside="body"):
     return page.locator(inside).get_by_role("button", name=name, exact=True)
+
+
+def card(page, title):
+    return page.locator("#cards .card").and_(page.locator(f"[data-title={json.dumps(title, ensure_ascii=False)}]"))
+
+
+def open_card(page, title):
+    if page.locator("#details").is_hidden() or page.locator("#title").inner_text() != title:
+        card(page, title).locator(".open").click()
+    expect(page.locator("#title")).to_have_text(title)
 
 
 def answer(page, name):
@@ -121,7 +132,7 @@ def test_leaving_with_a_change_asks(page, web):
 
 def test_switching_models_asks_too(page):
     page.locator("#f-context").fill("4096")
-    page.locator("#list button").nth(1).click()
+    card(page, "B").locator(".open").click()
     answer(page, "Discard changes")
     expect(page.locator("#title")).to_have_text("B")
 
@@ -248,9 +259,9 @@ def test_new_and_missing_files(page, web):
     os.utime(folder / "fresh-one.fake", (time.time() - 60,) * 2)
     (folder / "b.fake").unlink()
     page.reload()
-    expect(page.locator("#list button", has_text="fresh one")).to_contain_text("new")
-    expect(page.locator("#list button", has_text=re.compile("^B"))).to_contain_text("file missing")
-    page.locator("#list button", has_text=re.compile("^B")).click()
+    expect(card(page, "fresh one").locator(".tag")).to_have_text("new")
+    expect(card(page, "B").locator(".tag")).to_have_text("file missing")
+    open_card(page, "B")
     expect(page.locator("#start")).to_be_disabled()
 
 
@@ -258,16 +269,16 @@ def test_every_folder_is_named(page, web, tmp_path):
     folder, gone = web.app.store.data["modelDirectories"][0], str(tmp_path / "gone")
     expect(page.locator("#path")).to_have_text(f"{folder}/a.fake")
     change(web, lambda d: d["modelDirectories"].append(gone))
-    expect(page.locator("#found")).to_contain_text(f"Models in {folder}, {gone}.")
+    expect(page.locator("#found")).to_have_text("2 models in 2 folders")
     page.reload()
     expect(page.locator("#notice")).to_contain_text(f"{gone}: The model directory can't be read")
-    expect(page.locator("#list button")).to_have_count(2)
+    expect(page.locator("#cards .card")).to_have_count(2)
 
 
 def test_edits_on_disk_leave_typing_alone(page, web):
     page.locator("#f-delay").fill("7")
     change(web, lambda d: d["models"]["b"].update(title="Renamed"))
-    expect(page.locator("#list")).to_contain_text("Renamed")
+    expect(page.locator("#cards")).to_contain_text("Renamed")
     expect(page.locator("#f-delay")).to_have_value("7")
     expect(page.locator("#f-delay")).to_be_focused()
 
@@ -286,9 +297,9 @@ def test_one_file_two_runtimes(page, web):
 
 def test_search(page):
     page.locator("#search").fill("b")
-    expect(page.locator("#list button")).to_have_count(1)
+    expect(page.locator("#cards .card")).to_have_count(1)
     page.locator("#search").fill("zzz")
-    expect(page.locator("#list")).to_have_text("No model matches.")
+    expect(page.locator("#cards")).to_have_text("No model matches.")
 
 
 def test_syncyard_stopped(page):
@@ -425,7 +436,7 @@ def test_add_runtime(page, web):
     button(page, "Add", "#addRuntime").click()
     expect(page.locator("#r-list")).to_contain_text("tuner")
     button(page, "Models", "#tabs").click()
-    page.locator("#list button", has_text="song").click()
+    open_card(page, "song")
     page.locator("#start").click()
     expect(page.locator("#nowInfo")).to_contain_text("On tuner")
 
@@ -453,14 +464,177 @@ def test_first_run(browser, web, tmp_path):
     for name in ("a", "b"):
         os.utime(tmp_path / "models" / f"{name}.fake", (time.time() - 60,) * 2)
     answer(page, "Use this directory")
-    expect(page.locator("#list button")).to_have_count(2)
+    expect(page.locator("#cards .card")).to_have_count(2)
     page.close()
 
 
-def test_opens_on_the_running_model(page, web):
-    web.app.start("b", "First")
+# ---- The shelf, and the card that is open
+
+def settled(file):
+    file.parent.mkdir(parents=True, exist_ok=True)
+    file.touch()
+    os.utime(file, (time.time() - 60,) * 2)
+
+
+def test_nothing_is_open_at_first(page):
     page.reload()
+    expect(page.locator("#cards .card")).to_have_count(2)
+    expect(page.locator("#details")).to_be_hidden()
+
+
+@pytest.mark.parametrize("close", [
+    lambda page: page.locator("#close").click(), lambda page: page.keyboard.press("Escape"), lambda page: card(page, "A").locator(".open").click()])
+def test_a_card_opens_beside_the_others_and_closes(page, close):
+    expect(card(page, "A")).to_have_class(re.compile(r"\bsel\b"))
+    open_card(page, "B")
+    expect(card(page, "A")).not_to_have_class(re.compile(r"\bsel\b"))
+    open_card(page, "A")
+    expect(card(page, "B")).to_be_visible()
+    close(page)
+    expect(page.locator("#details")).to_be_hidden()
+    expect(card(page, "A").locator(".open")).to_be_focused()
+
+
+def test_the_whole_card_can_be_clicked(page):
+    box = card(page, "B").bounding_box()
+    page.mouse.click(box["x"] + box["width"] - 6, box["y"] + box["height"] - 6)
     expect(page.locator("#title")).to_have_text("B")
+
+
+def test_closing_with_a_change_asks(page):
+    page.locator("#f-context").fill("4096")
+    page.keyboard.press("Escape")
+    answer(page, "Keep editing")
+    expect(page.locator("#f-context")).to_have_value("4096")
+    page.keyboard.press("Escape")
+    expect(page.locator("#ask")).to_be_visible()
+    page.keyboard.press("Escape")  # this one is for the question
+    expect(page.locator("#ask")).to_be_hidden()
+    expect(page.locator("#details")).to_be_visible()
+    page.keyboard.press("Escape")
+    answer(page, "Discard changes")
+    expect(page.locator("#details")).to_be_hidden()
+
+
+def test_escape_empties_the_search_first(page):
+    page.locator("#search").fill("a")
+    page.keyboard.press("Escape")
+    expect(page.locator("#details")).to_be_visible()
+
+
+def test_an_open_card_stays_open_on_the_way_back(page):
+    button(page, "About", "#tabs").click()
+    page.keyboard.press("Escape")
+    button(page, "Models", "#tabs").click()
+    expect(page.locator("#title")).to_have_text("A")
+    expect(page.locator("#details")).to_be_visible()
+
+
+def test_two_files_one_card(page, web):
+    change(web, lambda d: d["models"]["b"].update(title="A", current="First"))
+    expect(page.locator("#cards .card")).to_have_count(1)
+    expect(card(page, "A").locator(".sizes > *")).to_have_count(2)
+    expect(card(page, "A").locator(".tag")).to_have_text("new")  # a has never run
+    expect(page.locator("#files button")).to_have_count(2)
+    Path(web.app.store.data["models"]["a"]["file"]).unlink()
+    page.reload()
+    expect(card(page, "A")).not_to_contain_text("file missing")  # the other file is there
+    open_card(page, "A")
+    expect(page.locator("#path")).to_contain_text("b.fake")
+
+
+def test_marks_on_a_card(page, web):
+    expect(card(page, "A").locator(".marks")).to_have_text("")
+    change(web, lambda d: (d["models"]["a"].update(thinking=True), d["models"]["a"]["companions"].update(mmproj=d["models"]["b"]["file"])))
+    expect(card(page, "A").locator(".marks")).to_have_text("images · thinking")
+    web.app.pi.file.parent.mkdir()
+    button(page, "Add to Pi", "#harnesses").click()
+    expect(card(page, "A").locator(".marks")).to_have_text("images · thinking · in Pi")
+
+
+def test_a_folder_that_is_not_connected(page, web, tmp_path):
+    drive = tmp_path / "drive"
+    drive.mkdir()
+    Path(web.app.store.data["models"]["b"]["file"]).rename(drive / "b.fake")
+
+    def moved(d):
+        d["modelDirectories"].append(str(drive))
+        d["models"]["b"].update(file=f"{drive}/b.fake", current="First")
+    change(web, moved)
+    expect(page.locator("#found")).to_have_text("2 models in 2 folders")
+    drive.rename(tmp_path / "unplugged")
+    page.reload()
+    expect(card(page, "B").locator(".tag")).to_have_text("not connected")
+    expect(card(page, "B")).to_have_class(re.compile(r"\baway\b"))
+    expect(card(page, "A")).not_to_have_class(re.compile(r"\baway\b"))
+    open_card(page, "B")
+    expect(page.locator("#start")).to_be_disabled()
+    expect(page.locator("#hint")).to_have_text(f"Its folder isn't connected, so this model can't be loaded: {drive}")
+    expect(page.locator("#files")).to_contain_text("not connected")
+
+
+def test_what_nothing_opens(page, web):
+    settled(Path(web.app.store.data["modelDirectories"][0]) / "voices" / "choir.safetensors")
+    page.reload()
+    others = page.locator("#others")
+    expect(others).to_contain_text("No runtime opens these")
+    expect(others.locator(".card")).to_have_text(re.compile("voices"))
+    expect(others.locator("button")).to_have_count(0)
+    page.locator("#search").fill("voi")
+    expect(others.locator(".card")).to_have_count(1)
+    page.locator("#search").fill("a")
+    expect(others).to_be_hidden()
+    page.locator("#search").fill("")
+    button(page, "fake", "#filter").click()
+    expect(others).to_be_hidden()
+    expect(page.locator("#cards .card")).to_have_count(2)
+
+
+def test_the_open_model_disappears(page, web):
+    page.locator("#f-context").fill("4096")
+    change(web, lambda d: d["models"]["a"].update(hidden=True))
+    expect(page.locator("#details")).to_be_hidden()
+    open_card(page, "B")
+    expect(page.locator("#f-context")).to_have_value("2048")
+
+
+def test_odd_titles(page, web):
+    odd = "<img src=x onerror=alert(1)>" + "W" * 300
+    change(web, lambda d: d["models"]["b"].update(title=odd))
+    expect(card(page, odd).locator(".open")).to_have_text(odd)
+    open_card(page, odd)
+    assert page.locator("#modelsPage img").count() == 0
+    for id in ("shelf", "details"):
+        assert page.evaluate("id => { const e = document.getElementById(id); return e.scrollWidth <= e.clientWidth }", id), id
+
+
+def test_a_narrow_window(page):
+    page.set_viewport_size({"width": 420, "height": 800})
+    expect(page.locator("#details")).to_be_visible()
+    expect(page.locator("#shelf")).to_be_hidden()
+    page.locator("#close").click()
+    expect(page.locator("#shelf")).to_be_visible()
+    expect(card(page, "A").locator(".open")).to_be_focused()
+    assert page.evaluate("document.documentElement.scrollWidth") == 420
+    open_card(page, "B")
+    expect(page.locator("#close")).to_be_focused()
+    assert page.evaluate("document.documentElement.scrollWidth") == 420
+
+
+def test_a_context_that_is_only_guessed_is_not_compared(page, web):
+    """With its file away, a version without a context of its own can't say what Pi would be told."""
+    web.app.pi.file.parent.mkdir()
+    button(page, "Add to Pi", "#harnesses").click()
+    save(page, "Own context", context="")
+    page.locator("#versions button").last.click()
+    expect(page.locator("#harnesses")).to_contain_text("matches")
+    change(web, lambda d: d["models"]["a"].update(current="First"))
+    Path(web.app.store.data["models"]["a"]["file"]).unlink()
+    page.reload()
+    open_card(page, "A")
+    page.locator("#versions button").first.click()
+    expect(page.locator("#versions button").first).to_have_attribute("aria-pressed", "true")
+    expect(page.locator("#harnesses")).not_to_contain_text("changes Pi")
 
 
 # ---- Timing, and what can go wrong
@@ -506,7 +680,7 @@ def test_page_appears_once_the_backend_answers(browser, web):
     page.route("**/api/overview", lambda r: r.continue_() if asked else (asked.append(1), r.abort()))
     page.goto(f"http://127.0.0.1:{web.server_address[1]}/")
     expect(page.locator("#modelsPage")).to_be_visible()
-    expect(page.locator("#title")).to_have_text("A")
+    expect(page.locator("#cards .card")).to_have_count(2)
     page.close()
 
 

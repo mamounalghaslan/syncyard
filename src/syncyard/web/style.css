@@ -1,4 +1,4 @@
-/* Layout: pages on top, what is running at the bottom; list left, settings middle, versions right. Colours from the desktop theme. */
+/* Layout: pages on top, what is running at the bottom. The Models page is a shelf of cards, with the open one beside it. */
 :root {
   color-scheme: dark;
   --bg: #0f0f0f; --panel: #161616; --raised: #272727; --line: #333;
@@ -53,7 +53,7 @@ input, select { background: var(--panel); border: 1px solid var(--line); border-
 .files { display: flex; flex-wrap: wrap; gap: 8px; }
 .files button { text-align: left; background: var(--panel); padding: 8px 12px; }
 .files button[aria-pressed="true"] { border-color: var(--accent); background: var(--raised); }
-.files span { display: block; }
+.files span { display: block; } .files span + span { font-size: 11.5px; color: var(--dim); }
 .fields { display: grid; grid-template-columns: repeat(auto-fill, minmax(165px, 1fr)); gap: 12px; }
 .fields label { display: flex; flex-direction: column; gap: 3px; color: var(--dim); }
 .fields label > * { color: var(--text); }
@@ -65,21 +65,48 @@ pre { margin: 0; padding: 12px; background: var(--panel); border: 1px solid var(
 .act { position: sticky; bottom: -16px; margin: auto -20px -16px; padding: 12px 20px; background: var(--bg); border-top: 1px solid var(--line); }
 .act input { flex: 1 1 180px; width: auto; }
 
-.versions, #harnesses { display: flex; flex-direction: column; gap: 8px; margin: 10px 0 24px; }
+/* the Models page */
+#modelsPage { display: flex; }
+#modelsPage > section { border: 0; }
+#shelf { flex: 1; min-width: 0; padding-bottom: 28px; }
+#details { width: min(660px, 52vw); flex: none; border-left: 1px solid var(--line) !important; }
+#tools { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 16px; }
+#tools input[type="search"] { flex: 1 1 220px; max-width: 360px; width: auto; }
+#tools .seg button { flex: none; padding: 6px 14px; }
+#tools .end { margin-left: auto; }
+.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(225px, 1fr)); gap: 10px; }
+.section { margin: 26px 0 10px; font-size: 15px; font-weight: 700; color: var(--text); }
+.section .dim { font-size: 13px; font-weight: 400; }
+.top { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; }
+.top > :first-child { min-width: 0; }
+.card { position: relative; display: flex; flex-direction: column; gap: 4px; min-width: 0; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 11px 13px; }
+.card:hover { border-color: #6b6b6b; } .card.on { border-color: var(--good); } .card.sel { border-color: var(--accent); }
+.card.away > * { opacity: .5; }
+.card .open { background: none; border: 0; padding: 0; text-align: left; font-size: 14px; font-weight: 700; overflow-wrap: anywhere; }
+.card .open::after { content: ""; position: absolute; inset: 0; border-radius: 6px; }
+.card .open:focus-visible { outline: none; } .card .open:focus-visible::after { outline: 2px solid var(--accent); outline-offset: 1px; }
+.card .tag { float: none; flex: none; line-height: 18px; }
+.sizes { display: flex; flex-wrap: wrap; gap: 0 14px; font-size: 12px; }
+.marks { margin-top: auto; min-height: 17px; font-size: 11.5px; color: var(--dim); }
+.card.other { background: none; border-style: dashed; color: var(--dim); overflow-wrap: anywhere; } .card.other:hover { border-color: var(--line); } .card.other .tag { color: var(--dim); }
+
+.versions, #harnesses { display: flex; flex-wrap: wrap; gap: 8px; }
+#harnesses > * { flex: 1; }
 .harness { background: var(--panel); border: 1px solid var(--line); border-radius: 4px; padding: 9px 11px; }
 .harness ul { margin: 5px 0 0; padding: 0; list-style: none; font-size: 12px; color: var(--dim); }
-.harness button { width: 100%; margin-top: 9px; }
+.harness button { margin-top: 9px; }
 .harness.off { background: none; color: var(--dim); }
 .tag.stale { color: var(--accent); } .tag.none { color: var(--dim); }
-.versions button { text-align: left; background: var(--panel); padding: 9px 11px; width: 100%; }
-.versions button[aria-pressed="true"] { border-color: var(--accent); }
+.versions button { text-align: left; background: var(--panel); padding: 7px 12px; max-width: 100%; min-width: 130px; overflow-wrap: anywhere; }
+.versions button[aria-pressed="true"] { border-color: var(--accent); background: var(--raised); }
 .versions ul { margin: 5px 0 0; padding: 0; list-style: none; font-size: 12px; color: var(--dim); }
-.tag { float: right; font-size: 11px; color: var(--good); }
+.tag { float: right; font-size: 11px; color: var(--good); } .tag.loading { color: var(--accent); }
 
 @media (max-width: 1000px) {
   html, body { height: auto; }
   main { grid-template-columns: 1fr; }
   main > section { border-right: 0 !important; border-bottom: 1px solid var(--line); }
+  #details { width: 100%; border: 0 !important; } #modelsPage.open #shelf { display: none; }
   .left { max-height: 320px; }
   footer { position: sticky; bottom: 0; }
   .act { position: static; margin-bottom: 0; }

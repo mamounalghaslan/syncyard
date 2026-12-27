@@ -18,29 +18,27 @@
 <div id="notice" role="status" hidden></div>
 
 <main id="modelsPage" hidden>
-  <section class="left" aria-label="Models">
-    <input id="search" type="search" placeholder="Find a model" aria-label="Find a model">
-    <div class="seg" id="filter" role="group" aria-label="Runtime"></div>
-    <div id="list" class="list"></div>
-    <small class="dim small" id="found"></small>
+  <section id="shelf" aria-label="Models">
+    <div id="tools">
+      <input id="search" type="search" placeholder="Find a model" aria-label="Find a model">
+      <div class="seg" id="filter" role="group" aria-label="Runtime"></div>
+      <span class="dim end" id="found"></span>
+    </div>
+    <div id="cards"></div>
+    <div id="others" hidden></div>
   </section>
 
-  <section class="middle" id="model" aria-label="Settings">
-    <div><h2 id="title"></h2><span class="dim" id="path"></span></div>
+  <section class="middle" id="details" aria-label="The open model" hidden>
+    <div class="top"><div><h2 id="title"></h2><span class="dim" id="path"></span></div><button id="close" aria-label="Close">✕</button></div>
     <div class="group"><h3>Runtime and file</h3><div class="files" id="files"></div></div>
+    <div class="group"><div class="head"><h3>Versions</h3><button id="rename">Rename</button></div><div id="versions" class="versions"></div></div>
     <div id="fields"></div>
+    <div class="group"><h3>Harnesses</h3><div id="harnesses"></div></div>
     <div class="group"><h3>Command it will run</h3><pre id="cmd"></pre></div>
     <div class="act"><div class="row">
       <input id="name" placeholder="Name this version (optional)" aria-label="Version name" maxlength="60">
       <button id="undo">Undo changes</button><button id="save">Save</button><button class="primary" id="start">Start</button>
     </div><span class="dim" id="hint"></span></div>
-  </section>
-
-  <section id="side" aria-label="Versions">
-    <div class="head"><h3>Versions</h3><button id="rename">Rename</button></div>
-    <div id="versions" class="versions"></div>
-    <h3>Harnesses</h3>
-    <div id="harnesses"></div>
   </section>
 </main>
 

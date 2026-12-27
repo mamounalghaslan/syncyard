@@ -105,12 +105,16 @@ export async function leave(go) {
   go()
 }
 
+export const focusOn = key => [...document.querySelectorAll("[data-key]")].find(e => e.dataset.key === key)?.focus()
+
 // Redrawing replaces buttons, so give the keyboard its place back
-function draw() {
+export function keepFocus(redraw) {
   const key = document.activeElement?.dataset.key
-  pages[page].draw()
-  if (key) [...document.querySelectorAll("[data-key]")].find(e => e.dataset.key === key)?.focus()
+  redraw()
+  if (key && document.activeElement?.dataset.key !== key) focusOn(key)
 }
+
+const draw = () => keepFocus(pages[page].draw)
 
 // ---- The running model
 
