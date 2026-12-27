@@ -236,9 +236,10 @@ class App:
         by_name = {name: e for name in data["models"] if (e := self._chosen(data, entries, name))}
         models = []
         for name, entry in data["models"].items():
-            if entry.get("hidden"):
+            folder = self._folder(data, name)
+            if entry.get("hidden") or not folder:  # one under no listed folder has no card
                 continue
-            size, seen, folder = self._size(self._path(data, name)), found.get(scanner.real(entry["file"])), self._folder(data, name)
+            size, seen = self._size(self._path(data, name)), found.get(scanner.real(entry["file"]))
             models.append({
                 "name": name, "title": entry.get("title") or name, "file": entry["file"], "missing": size is None,
                 "folder": folder, "away": size is None and folder in self._scan.errors,
@@ -442,17 +443,60 @@ class App:
                                       "ready": ready.strip() or "/health", "page": "/", "settings": {}}
         self.rescan()
 
-    def add_model_directory(self, path: str) -> None:
+    @staticmethod
+    def _directory(path: str) -> str:
+        """A full path to a directory on this PC, as written, without a slash at the end."""
         path = path.strip()
         if path and not Path(home(path)).is_absolute():
             raise Refused("Write the full path, starting with / or ~/.")
         if not path or not Path(home(path)).is_dir():
             raise Refused(f"{path or 'That'} isn't a directory on this PC.")
-        path = path.rstrip("/") or "/"
+        return path.rstrip("/") or "/"
+
+    def add_model_directory(self, path: str) -> None:
+        path = self._directory(path)
         with self._edit() as data:
             if scanner.real(path) in map(scanner.real, data["modelDirectories"]):
                 raise Refused(f"{path} is already one of your model directories.")
             data["modelDirectories"].append(path)
+        self.rescan()
+
+    def change_model_directory(self, old: str, new: str) -> None:
+        """Say where a folder is now: the model files at or below it get the new start. No file is touched."""
+        old = old.strip()
+        start = Path(home(old))
+        with self._edit() as data:
+            listed = data["modelDirectories"]
+            if not any(start.is_relative_to(home(folder)) for folder in listed):
+                raise Refused(f"{old or 'That'} isn't one of your model folders.")
+            new = self._directory(new)
+
+            def moved(file: str) -> str:
+                path = Path(home(file))
+                return str(Path(new) / path.relative_to(start)) if path.is_relative_to(start) else file
+
+            models = data["models"]
+            stay = {scanner.real(m["file"]): name for name, m in models.items() if moved(m["file"]) == m["file"]}
+            for entry in models.values():
+                file = moved(entry["file"])
+                if file != entry["file"] and (other := stay.get(scanner.real(file))):
+                    raise Refused(f"{file} already belongs to {other}.")
+                entry["file"] = file
+                if companions := entry.get("companions"):
+                    entry["companions"] = {key: moved(image) for key, image in companions.items()}
+            already = any(Path(home(folder)) == Path(home(new)) != start for folder in listed)
+            data["modelDirectories"] = [new if Path(home(folder)) == start else folder
+                                        for folder in listed if not (already and Path(home(folder)) == start)]
+        self.rescan()
+
+    def remove_model_directory(self, path: str) -> None:
+        """Stop looking in a folder. Its models keep their entries."""
+        path = path.strip()
+        with self._edit() as data:
+            kept = [folder for folder in data["modelDirectories"] if Path(home(folder)) != Path(home(path))]
+            if len(kept) == len(data["modelDirectories"]):
+                raise Refused(f"{path or 'That'} isn't one of your model folders.")
+            data["modelDirectories"] = kept
         self.rescan()
 
     def restore_config(self) -> None:

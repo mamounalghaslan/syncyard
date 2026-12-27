@@ -94,6 +94,13 @@ def test_every_action_is_reachable(web, tmp_path):
     (tmp_path / "more").mkdir()
     assert post(web, "/api/model-directories/add", {"path": str(tmp_path / "more")}).status == 200
     assert post(web, "/api/config/restore", {}).status == 200
+    web.app.store.refresh()
+    listed = web.app.store.data["modelDirectories"][0]
+    (tmp_path / "moved").mkdir()
+    for path, body in (("change", {"old": listed, "new": str(tmp_path / "moved")}), ("remove", {"path": str(tmp_path / "moved")})):
+        assert post(web, "/api/model-directories/" + path, body).status == 200
+        r = post(web, "/api/model-directories/" + path, body)
+        assert r.status == 400 and "isn't one of your model folders" in json.loads(r.text)["error"]
     for path, body in (("put", {"model": "a"}), ("remove", {"name": "a", "provider": "fake"}), ("update-all", {})):
         r = post(web, "/api/harness/" + path, body)
         assert r.status in (200, 400) and "unexpected" not in r.text

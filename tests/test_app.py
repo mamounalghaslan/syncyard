@@ -373,7 +373,7 @@ def test_unreadable_directory_keeps_everything(app):
     app.rescan()
     shown = app.overview()
     assert [d["path"] for d in shown["modelDirectories"]] == ["/no/such/place"] and shown["modelDirectories"][0]["error"]
-    assert len(shown["models"]) == 2 and before
+    assert shown["models"] == [] and len(app.store.data["models"]) == 2 and before  # none is under the listed folder
 
 
 def test_add_model_directory(app, tmp_path):
@@ -437,6 +437,102 @@ def test_a_file_found_under_another_name_is_not_adopted_twice(app, tmp_path):
     assert len(app.store.data["models"]) == 2
 
 
+def test_change_keeps_versions_and_pi_links(app, tmp_path):
+    folder, moved = Path(app.store.data["modelDirectories"][0]), tmp_path / "moved"
+    app.harness_put("a")
+    versions = app.store.data["models"]["a"]["versions"]
+    folder.rename(moved)
+    app.change_model_directory(f"{folder}/", str(moved))
+    data = app.store.data
+    assert data["modelDirectories"] == [str(moved)] and data["models"]["a"]["file"] == f"{moved}/a.fake"
+    assert data["models"]["a"]["versions"] == versions and data["harnesses"]["pi"]["models"] == ["a"]
+    assert not model(app, "a")["missing"] and len(data["models"]) == 2
+
+
+def test_change_below_a_listed_folder(app, tmp_path):
+    folder, other = Path(app.store.data["modelDirectories"][0]), tmp_path / "other"
+    (folder / "sub").mkdir()
+    (folder / "sub/c.fake").touch()
+    gguf(folder / "sub/mmproj.gguf", **{"general.type": "mmproj"})
+    old(folder / "sub/c.fake")
+    old(folder / "sub/mmproj.gguf")
+    app.rescan()
+    assert app.store.data["models"]["c"]["companions"] == {"mmproj": f"{folder}/sub/mmproj.gguf"}
+    other.mkdir()
+    (folder / "sub").rename(other / "sub")
+    app.change_model_directory(str(folder / "sub"), str(other / "sub"))
+    entry = app.store.data["models"]["c"]
+    assert app.store.data["modelDirectories"] == [str(folder)]
+    assert entry["file"] == f"{other}/sub/c.fake" and entry["companions"]["mmproj"].startswith(f"{other}/sub/")
+    assert "c" not in [m["name"] for m in app.overview()["models"]]
+    app.add_model_directory(str(other))
+    assert not model(app, "c")["missing"] and len(app.store.data["models"]) == 3
+
+
+def test_change_goes_by_whole_folder_names(app, tmp_path):
+    folder = app.store.data["modelDirectories"][0]
+    (tmp_path / "moved").mkdir()
+    edit(app, lambda d: d["models"]["b"].update(file=f"{folder}-old/b.fake"))
+    app.change_model_directory(folder, str(tmp_path / "moved"))
+    assert app.store.data["models"]["a"]["file"] == f"{tmp_path}/moved/a.fake"
+    assert app.store.data["models"]["b"]["file"] == f"{folder}-old/b.fake"
+
+
+def test_change_onto_a_listed_folder_drops_the_old_one(app, tmp_path):
+    folder, other = app.store.data["modelDirectories"][0], tmp_path / "other"
+    other.mkdir()
+    app.add_model_directory(str(other))
+    app.change_model_directory(folder, f"{other}/")
+    assert app.store.data["modelDirectories"] == [str(other)]
+    assert app.store.data["models"]["a"]["file"] == f"{other}/a.fake"
+
+
+def test_change_saves_a_home_path_as_written(app, tmp_path, monkeypatch):
+    folder = app.store.data["modelDirectories"][0]
+    monkeypatch.setenv("HOME", str(tmp_path))
+    (tmp_path / "moved").mkdir()
+    app.change_model_directory(folder, "~/moved")
+    assert app.store.data["modelDirectories"] == ["~/moved"] and app.store.data["models"]["a"]["file"] == "~/moved/a.fake"
+    app.change_model_directory(f"{tmp_path}/moved", folder)
+    assert app.store.data["modelDirectories"] == [folder] and app.store.data["models"]["a"]["file"] == f"{folder}/a.fake"
+
+
+@pytest.mark.parametrize("old,new,why", [("{tmp}/elsewhere", "{tmp}/moved", "isn't one of your model folders"),
+                                         ("{folder}", "{tmp}/nowhere", "isn't a directory"), ("{folder}", "moved", "full path")])
+def test_change_refuses(app, tmp_path, old, new, why):
+    folder = app.store.data["modelDirectories"][0]
+    (tmp_path / "moved").mkdir()
+    before = app.store.path.read_text()
+    with pytest.raises(Refused, match=why):
+        app.change_model_directory(old.format(tmp=tmp_path, folder=folder), new.format(tmp=tmp_path, folder=folder))
+    assert app.store.path.read_text() == before
+
+
+def test_change_never_lands_on_another_model(app, tmp_path):
+    folder, moved = app.store.data["modelDirectories"][0], tmp_path / "moved"
+    moved.mkdir()
+    (moved / "a.fake").touch()
+    old(moved / "a.fake")
+    app.add_model_directory(str(moved))
+    assert len(app.store.data["models"]) == 3
+    before = app.store.path.read_text()
+    with pytest.raises(Refused, match="already belongs to"):
+        app.change_model_directory(str(folder), str(moved))
+    assert app.store.path.read_text() == before
+
+
+def test_remove_takes_the_cards_and_keeps_the_entries(app):
+    folder = app.store.data["modelDirectories"][0]
+    app.harness_put("a")
+    app.remove_model_directory(folder)
+    assert app.overview()["models"] == [] and app.overview()["modelDirectories"] == []
+    assert len(app.store.data["models"]) == 2 and app.store.data["harnesses"]["pi"]["models"] == ["a"]
+    with pytest.raises(Refused, match="isn't one of your model folders"):
+        app.remove_model_directory(folder)
+    app.add_model_directory(folder)
+    assert len(app.overview()["models"]) == 2 and len(app.store.data["models"]) == 2
+
+
 def test_the_folder_a_model_is_in(app):
     folder = app.store.data["modelDirectories"][0]
 
@@ -445,8 +541,8 @@ def test_the_folder_a_model_is_in(app):
         d["models"]["b"]["file"] = f"{folder}/sub/b.fake"
         d["models"]["c"] = d["models"]["a"] | {"file": f"{folder}-2/c.fake"}
     edit(app, change)
-    assert [model(app, name)["folder"] for name in "abc"] == [folder, f"{folder}/sub/", ""]
-    assert model(app, "c")["missing"] and not model(app, "c")["away"]
+    assert [model(app, name)["folder"] for name in "ab"] == [folder, f"{folder}/sub/"]
+    assert "c" not in [m["name"] for m in app.overview()["models"]]  # not under a listed folder, only alike in name
 
 
 def test_revision_follows_pi(app):
