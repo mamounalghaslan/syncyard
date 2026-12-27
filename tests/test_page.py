@@ -5,12 +5,16 @@ import re
 import shlex
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
 import pytest
 from conftest import FAKE_SERVER, free_port, put, wait
+from fake_hub import FakeHub
 from playwright.sync_api import Error, expect, sync_playwright
+from test_ratings import downloaded
+from test_ratings import page as hub_page
 
 
 @pytest.fixture(scope="module")
@@ -965,3 +969,99 @@ def test_a_star_leaves_typing_alone(shelf, web):
     expect(shelf.locator("#f-context")).to_have_value("4096")
     expect(shelf.locator("#save")).to_be_enabled()
     assert setup(web)["models"]["oak-3b"]["versions"] == before
+
+
+@pytest.fixture
+def hub(shelf, web):
+    """A Hugging Face that knows three of the five models."""
+    folder = Path(web.app.store.data["modelDirectories"][0])
+    with FakeHub() as hub:
+        for below, file, name, likes, revision in [("birds", "wren-1b.fake", "right/Wren-1B", 1234, "a" * 40), ("birds", "wren-2b.fake", "right/Wren-2B", 56, "b" * 40),
+                                                   ("trees", "oak-3b.fake", "right/Oak-3B", 7890, "c" * 40)]:
+            downloaded(folder / below, file, revision)
+            hub.pages[name] = hub_page(likes, [file], [revision])
+        web.app.ratings.hub = hub.url
+        yield hub
+
+
+def check_ratings(page, says="Checked today, 3 of 5 found"):
+    page.locator("#refresh").click()
+    expect(page.locator("#checked")).to_have_text(says)
+    expect(page.locator("#refresh")).to_be_enabled()
+
+
+def test_refresh_ratings(shelf, web, hub):
+    hub.gate = threading.Event()
+    expect(shelf.locator("#checked")).to_have_text("Never checked")
+    expect(shelf.locator("#cards .heart")).to_have_count(0)
+    assert hub.asked == []  # only the button makes it go online
+    shelf.locator("#refresh").click()
+    expect(shelf.locator("#checked")).to_have_text(re.compile("^Checking [1-5] of 5$"))
+    expect(shelf.locator("#refresh")).to_be_disabled()
+    hub.gate.set()
+    expect(shelf.locator("#checked")).to_have_text("Checked today, 3 of 5 found")
+    expect(shelf.locator("#refresh")).to_be_enabled()
+    expect(card(shelf, "Wren 1B").locator(".heart")).to_have_text("♥ 1,234")
+    expect(card(shelf, "Elm 7B").locator(".heart")).to_have_count(0)
+    shelf.reload()
+    expect(card(shelf, "Wren 1B").locator(".heart")).to_have_text("♥ 1,234")
+    web.app.ratings._checked = time.mktime((2026, 1, 27, 12, 0, 0, 0, 0, -1))
+    expect(shelf.locator("#checked")).to_have_text(re.compile("^Checked 27 Jan( 2026)?, 3 of 5 found$"))
+
+
+def test_the_rating_of_an_open_model(shelf, hub):
+    check_ratings(shelf)
+    open_card(shelf, "Wren 1B")
+    expect(shelf.locator("#rating")).to_have_text("♥ 1,234 on right/Wren-1B")
+    link = shelf.locator("#rating a")
+    expect(link).to_have_attribute("href", "https://huggingface.co/right/Wren-1B")
+    expect(link).to_have_attribute("target", "_blank")
+    expect(link).to_have_attribute("rel", "noopener noreferrer")
+    open_card(shelf, "Elm 7B")
+    expect(shelf.locator("#rating")).to_have_text("No rating: its Hugging Face page isn't known")
+
+
+def test_a_card_shows_the_higher_rating(shelf, web, hub):
+    change(web, lambda d: d["models"]["wren-2b"].update(title="Wren 1B"))
+    expect(shelf.locator("#cards .card")).to_have_count(4)
+    check_ratings(shelf)
+    expect(card(shelf, "Wren 1B").locator(".heart")).to_have_text("♥ 1,234")
+    open_card(shelf, "Wren 1B")
+    shelf.locator("#files button").last.click()
+    expect(shelf.locator("#rating")).to_have_text("♥ 56 on right/Wren-2B")
+
+
+def test_sort_by_rating(shelf, hub):
+    check_ratings(shelf)
+    button(shelf, "Rating", "#sort").click()
+    assert titles(shelf) == ["Oak 3B", "Wren 1B", "Wren 2B", "Elm 7B", "Wren 10B"]
+    button(shelf, "Rating", "#sort").click()
+    assert titles(shelf) == ["Wren 2B", "Wren 1B", "Oak 3B", "Elm 7B", "Wren 10B"]
+    shelf.reload()
+    expect(shelf.locator("#cards .card")).to_have_count(5)
+    assert titles(shelf) == ["Wren 2B", "Wren 1B", "Oak 3B", "Elm 7B", "Wren 10B"]
+
+
+def test_ratings_stay_when_hugging_face_refuses(shelf, web, hub):
+    check_ratings(shelf)
+    hub.status, hub.pages["right/Wren-1B"]["likes"] = 429, 1
+    shelf.locator("#refresh").click()
+    error = wait(lambda: web.app.ratings.progress()["error"])
+    expect(shelf.locator("#checked")).to_have_text(error)
+    expect(shelf.locator("#refresh")).to_be_enabled()
+    expect(card(shelf, "Wren 1B").locator(".heart")).to_have_text("♥ 1,234")
+
+
+def test_ratings_leave_typing_alone(shelf, hub):
+    open_card(shelf, "Wren 1B")
+    shelf.locator("#f-context").fill("4096")
+    check_ratings(shelf)
+    expect(shelf.locator("#rating")).to_contain_text("1,234")
+    expect(shelf.locator("#f-context")).to_have_value("4096")
+    expect(shelf.locator("#save")).to_be_enabled()
+
+
+def test_refresh_pressed_twice(shelf, hub):
+    shelf.locator("#refresh").dblclick()
+    expect(shelf.locator("#checked")).to_have_text("Checked today, 3 of 5 found")
+    expect(shelf.locator("#ask")).to_be_hidden()

@@ -1,5 +1,5 @@
 // The shelf of the Models page: every model as a card, and below them what no runtime opens.
-import { $, chooseDirectory, data, el, keepFocus, runtimeClass, size, state } from "./app.js"
+import { $, act, api, chooseDirectory, data, el, keepFocus, runtimeClass, size, state } from "./app.js"
 
 const KEPT = "syncyard.cards" // where the browser keeps the order
 let filter = "", favorites = false // a runtime's name, or every one; only what has a star
@@ -15,8 +15,12 @@ export const cardOf = name => cards().find(c => c.files.some(m => m.name === nam
 // ---- The order
 
 const names = new Intl.Collator("en", { numeric: true, sensitivity: "base" })
-const ways = { name: "Name", size: "Size" }
-const biggest = card => Math.max(...card.files.map(m => m.size))
+const ways = { name: "Name", size: "Size", rating: "Rating" }
+const values = {
+  name: () => 0,
+  size: card => Math.max(...card.files.map(m => m.size)),
+  rating: card => card.files.reduce((most, m) => m.rating && !(most > m.rating.likes) ? m.rating.likes : most, null),
+}
 const familyOf = card => card.files.find(m => m.family)?.family ?? ""
 const starred = card => card.files.some(m => m.favorite)
 const starredVersions = card => card.files.flatMap(m => m.versions.filter(v => v.favorite).map(v => [m, v]))
@@ -27,10 +31,14 @@ try {
   if (Object.hasOwn(ways, by)) order = { by, down: down === true, families: families === true }
 } catch {} // nothing kept, or nothing that makes sense
 
-// "down" begins with the largest, or with Z. What is equal goes by name.
+// "down" begins with the largest, or with Z. What is equal goes by name, and what has no rating is last both ways.
 export function arrange(cards, by, down) {
-  const way = down ? -1 : 1, byName = (a, b) => names.compare(a.title, b.title)
-  return cards.toSorted((a, b) => by === "name" ? way * byName(a, b) : way * (biggest(a) - biggest(b)) || byName(a, b))
+  const way = down ? -1 : 1, value = values[by], byName = (a, b) => names.compare(a.title, b.title)
+  return cards.toSorted((a, b) => {
+    const x = value(a), y = value(b)
+    if (by === "name") return way * byName(a, b)
+    return (x === null) - (y === null) || way * (x - y) || byName(a, b)
+  })
 }
 
 function reorder(change) {
@@ -54,6 +62,8 @@ export function star(b, on, go) {
   b.title = on ? "Remove from favorites" : "Add to favorites"
   return pressed(b, b.getAttribute("aria-label"), on, go)
 }
+
+export const hearts = likes => "♥ " + likes.toLocaleString("en")
 
 export const gone = m => m.away ? "not connected" : m.missing ? "file missing" : ""
 
@@ -105,7 +115,14 @@ function drawCard(card) {
     b.onclick = () => open(m.name, v.runtime, v.name)
     box.append(b)
   }
-  box.append(el("div", marks(card), "marks"))
+  const low = el("div", undefined, "marks top"), rating = values.rating(card)
+  low.append(el("span", marks(card)))
+  if (rating !== null) {
+    const heart = el("span", hearts(rating), "heart")
+    heart.title = "Likes on Hugging Face"
+    low.append(heart)
+  }
+  box.append(low)
   return box
 }
 
@@ -177,6 +194,20 @@ function drawShelf() {
   $("found").textContent = `${several(all.length, "model")} in ${several(data.modelDirectories.length, "folder")}`
 }
 
+// How the check for ratings goes, or when the last one was. Drawn at every look, without the cards.
+export function drawChecked() {
+  const { checking, of, checked, error } = state.ratings, day = new Date(checked * 1000), today = new Date()
+  const when = day.toDateString() === today.toDateString() ? "today"
+    : day.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: day.getFullYear() === today.getFullYear() ? undefined : "numeric" })
+  $("refresh").disabled = checking > 0
+  $("checked").textContent = checking ? `Checking ${checking} of ${of}` : error ? error : !checked ? "Never checked"
+    : `Checked ${when}, ${data.models.filter(m => m.rating).length} of ${data.models.length} found`
+}
+
+$("refresh").onclick = () => {
+  $("refresh").disabled = true // the next look says when it can be pressed again
+  act(() => api("ratings/refresh", {}))
+}
 $("search").oninput = drawShelf
 $("favorites").onclick = () => { favorites = !favorites; drawShelf() }
 $("family").onchange = e => reorder({ families: e.target.checked })

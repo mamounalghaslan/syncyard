@@ -80,9 +80,9 @@ export async function act(action) {
 const pages = {}
 let page = "models"
 
-// draw() shows the latest data. dirty() lists unsaved changes, blocked() says why they can't be saved, save() answers whether it worked.
-export function register(name, { draw = () => {}, dirty = () => [], blocked = () => "", save = async () => true, undo = () => {} }) {
-  pages[name] = { draw, dirty, blocked, save, undo }
+// draw() shows the latest data, and look() what may change every second. dirty() lists unsaved changes, blocked() says why they can't be saved, save() answers whether it worked.
+export function register(name, { draw = () => {}, look = () => {}, dirty = () => [], blocked = () => "", save = async () => true, undo = () => {} }) {
+  pages[name] = { draw, look, dirty, blocked, save, undo }
 }
 
 export function setPage(name) {
@@ -204,6 +204,7 @@ async function look(mine) {
   if (!shown) begin()
   else if (now !== shown) draw()
   shown = now
+  pages[page].look()
 }
 
 function begin() {

@@ -1,6 +1,6 @@
 // The open card of the Models page: the settings of one model, its versions, and what a harness knows about it.
 import { $, act, api, askText, data, difference, el, focusOn, keepFocus, leave, quote, refresh, register, runtimeClass, setPage, size, state } from "./app.js"
-import { cardOf, drawCards, gone, isOn, pressed, runtimesOf, star } from "./cards.js"
+import { cardOf, drawCards, drawChecked, gone, hearts, isOn, pressed, runtimesOf, star } from "./cards.js"
 
 const EXTRA = "extraArguments"
 let name = "", runtime = "", version = "" // what is open, if anything; without a version, the newest
@@ -128,9 +128,19 @@ function drawAll() {
   form = { ...base, ...Object.fromEntries(typing) }
   $("title").textContent = model().title
   $("path").textContent = model().file
+  drawRating(model().rating)
   const favorite = cardOf(name).files.some(m => m.favorite)
   star($("star"), favorite, () => setFavorite("", !favorite))
   drawFiles(); drawFields(); drawVersions(); drawHarness(); mark(); check()
+}
+
+function drawRating(rating) {
+  if (!rating) return $("rating").replaceChildren("No rating: its Hugging Face page isn't known")
+  const link = el("a", rating.page)
+  link.href = "https://huggingface.co/" + rating.page
+  link.target = "_blank"
+  link.rel = "noopener noreferrer"
+  $("rating").replaceChildren(hearts(rating.likes) + " on ", link)
 }
 
 function drawFiles() {
@@ -278,4 +288,4 @@ $("rename").onclick = async () => {
   refresh()
 }
 
-register("models", { draw, dirty, blocked, save, undo })
+register("models", { draw, look: drawChecked, dirty, blocked, save, undo })

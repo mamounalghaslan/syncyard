@@ -25,6 +25,7 @@
       <button id="favorites">★ Favorites</button>
       <label class="check"><input type="checkbox" id="family">By family</label>
       <div class="sort"><span class="dim">Sort</span><div class="seg" id="sort" role="group" aria-label="Sort"></div></div>
+      <div class="sort"><button id="refresh">Refresh ratings</button><span class="dim" id="checked" role="status"></span></div>
       <span class="dim end" id="found"></span>
     </div>
     <div id="cards"></div>
@@ -32,7 +33,7 @@
   </section>
 
   <section class="middle" id="details" aria-label="The open model" hidden>
-    <div class="top"><div><div class="title"><h2 id="title"></h2><button class="star" id="star" aria-label="Favorite"></button></div><span class="dim" id="path"></span></div><button id="close" aria-label="Close">✕</button></div>
+    <div class="top"><div><div class="title"><h2 id="title"></h2><button class="star" id="star" aria-label="Favorite"></button></div><span class="dim" id="path"></span><div class="dim" id="rating"></div></div><button id="close" aria-label="Close">✕</button></div>
     <div class="group"><h3>Runtime and file</h3><div class="files" id="files"></div></div>
     <div class="group"><div class="head"><h3>Versions</h3><button id="rename">Rename</button></div><div id="versions" class="versions"></div></div>
     <div id="fields"></div>
