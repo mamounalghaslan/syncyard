@@ -471,8 +471,8 @@ def test_change_below_a_listed_folder(app, tmp_path):
 
 def test_change_goes_by_whole_folder_names(app, tmp_path):
     folder = app.store.data["modelDirectories"][0]
-    (tmp_path / "moved").mkdir()
     edit(app, lambda d: d["models"]["b"].update(file=f"{folder}-old/b.fake"))
+    Path(folder).rename(tmp_path / "moved")
     app.change_model_directory(folder, str(tmp_path / "moved"))
     assert app.store.data["models"]["a"]["file"] == f"{tmp_path}/moved/a.fake"
     assert app.store.data["models"]["b"]["file"] == f"{folder}-old/b.fake"
@@ -482,6 +482,8 @@ def test_change_onto_a_listed_folder_drops_the_old_one(app, tmp_path):
     folder, other = app.store.data["modelDirectories"][0], tmp_path / "other"
     other.mkdir()
     app.add_model_directory(str(other))
+    for name in ("a.fake", "b.fake"):
+        Path(folder, name).rename(other / name)
     app.change_model_directory(folder, f"{other}/")
     assert app.store.data["modelDirectories"] == [str(other)]
     assert app.store.data["models"]["a"]["file"] == f"{other}/a.fake"
@@ -490,11 +492,67 @@ def test_change_onto_a_listed_folder_drops_the_old_one(app, tmp_path):
 def test_change_saves_a_home_path_as_written(app, tmp_path, monkeypatch):
     folder = app.store.data["modelDirectories"][0]
     monkeypatch.setenv("HOME", str(tmp_path))
-    (tmp_path / "moved").mkdir()
+    Path(folder).rename(tmp_path / "moved")
     app.change_model_directory(folder, "~/moved")
     assert app.store.data["modelDirectories"] == ["~/moved"] and app.store.data["models"]["a"]["file"] == "~/moved/a.fake"
+    (tmp_path / "moved").rename(folder)
     app.change_model_directory(f"{tmp_path}/moved", folder)
     assert app.store.data["modelDirectories"] == [folder] and app.store.data["models"]["a"]["file"] == f"{folder}/a.fake"
+
+
+def test_change_never_lands_on_a_model_that_moves_too(app):
+    folder = Path(app.store.data["modelDirectories"][0])
+    (folder / "sub").mkdir()
+    (folder / "sub/a.fake").touch()
+    old(folder / "sub/a.fake")
+    app.rescan()
+    before = app.store.path.read_text()
+    with pytest.raises(Refused, match="already belongs to a-2"):
+        app.change_model_directory(str(folder), str(folder / "sub"))
+    assert app.store.path.read_text() == before
+
+
+def test_change_refuses_while_the_files_are_still_in_the_old_folder(app, tmp_path):
+    folder = app.store.data["modelDirectories"][0]
+    before = app.store.path.read_text()
+    with pytest.raises(Refused, match="a.fake is still in .* Move the folder first"):
+        app.change_model_directory(folder, str(tmp_path))
+    assert app.store.path.read_text() == before
+
+
+def test_change_takes_along_a_file_that_is_at_neither_place(app, tmp_path):
+    folder, moved = Path(app.store.data["modelDirectories"][0]), tmp_path / "moved"
+    folder.rename(moved)
+    (moved / "a.fake").unlink()
+    app.change_model_directory(str(folder), str(moved))
+    assert app.store.data["models"]["a"]["file"] == f"{moved}/a.fake"
+
+
+def test_a_folder_listed_again_through_a_link_shows_its_cards(app, tmp_path):
+    folder, link = Path(app.store.data["modelDirectories"][0]), tmp_path / "link"
+    (folder / "a.fake").rename(tmp_path / "blob")
+    (folder / "a.fake").symlink_to(tmp_path / "blob")  # a model file that is itself a link, as in a download cache
+    link.symlink_to(folder)
+    app.remove_model_directory(str(folder))
+    app.add_model_directory(str(link))
+    assert [(m["name"], m["folder"]) for m in app.overview()["models"]] == [("a", str(link)), ("b", str(link))]
+    assert len(app.store.data["models"]) == 2
+
+
+@pytest.mark.parametrize("typed", ["link", "models"])
+def test_change_of_a_folder_listed_through_a_link_keeps_versions_and_pi_links(app, tmp_path, typed):
+    folder, link, moved = Path(app.store.data["modelDirectories"][0]), tmp_path / "link", tmp_path / "moved"
+    app.harness_put("a")
+    versions = app.store.data["models"]["a"]["versions"]
+    link.symlink_to(folder)
+    app.remove_model_directory(str(folder))
+    app.add_model_directory(str(link))
+    folder.rename(moved)
+    app.change_model_directory(str(tmp_path / typed), str(moved))
+    data = app.store.data
+    assert data["modelDirectories"] == [str(moved)] and data["models"]["a"]["file"] == f"{moved}/a.fake"
+    assert data["models"]["a"]["versions"] == versions and data["harnesses"]["pi"]["models"] == ["a"]
+    assert [m["name"] for m in app.overview()["models"]] == ["a", "b"] and len(data["models"]) == 2
 
 
 @pytest.mark.parametrize("old,new,why", [("{tmp}/elsewhere", "{tmp}/moved", "isn't one of your model folders"),
@@ -506,6 +564,14 @@ def test_change_refuses(app, tmp_path, old, new, why):
     with pytest.raises(Refused, match=why):
         app.change_model_directory(old.format(tmp=tmp_path, folder=folder), new.format(tmp=tmp_path, folder=folder))
     assert app.store.path.read_text() == before
+
+
+@pytest.mark.parametrize("typed", ["", ".", "a.fake"])
+def test_change_never_reads_a_relative_old_path_from_where_it_runs(app, tmp_path, monkeypatch, typed):
+    (tmp_path / "moved").mkdir()
+    monkeypatch.chdir(app.store.data["modelDirectories"][0])
+    with pytest.raises(Refused, match="isn't one of your model folders"):
+        app.change_model_directory(typed, str(tmp_path / "moved"))
 
 
 def test_change_never_lands_on_another_model(app, tmp_path):

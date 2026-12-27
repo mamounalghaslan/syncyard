@@ -464,29 +464,40 @@ class App:
     def change_model_directory(self, old: str, new: str) -> None:
         """Say where a folder is now: the model files at or below it get the new start. No file is touched."""
         old = old.strip()
-        start = Path(home(old))
         with self._edit() as data:
             listed = data["modelDirectories"]
-            if not any(start.is_relative_to(home(folder)) for folder in listed):
+            if not Path(home(old)).is_absolute() or all(self._below(old, folder) is None for folder in listed):
                 raise Refused(f"{old or 'That'} isn't one of your model folders.")
             new = self._directory(new)
 
             def moved(file: str) -> str:
-                path = Path(home(file))
-                return str(Path(new) / path.relative_to(start)) if path.is_relative_to(start) else file
+                below = self._below(file, old)
+                return file if below is None else str(Path(new) / below)
 
             models = data["models"]
-            stay = {scanner.real(m["file"]): name for name, m in models.items() if moved(m["file"]) == m["file"]}
-            for entry in models.values():
-                file = moved(entry["file"])
-                if file != entry["file"] and (other := stay.get(scanner.real(file))):
+            places = {name: scanner.real(entry["file"]) for name, entry in models.items()}
+            files = {name: moved(entry["file"]) for name, entry in models.items()}
+            # Every refusal comes before anything is changed: a model must keep its own file
+            for name, file in files.items():
+                target = scanner.real(file)
+                if target != places[name] and (other := next((n for n, place in places.items() if place == target), None)):
                     raise Refused(f"{file} already belongs to {other}.")
-                entry["file"] = file
+            for name, file in files.items():
+                was = models[name]["file"]
+                if file != was and os.path.exists(home(was)) and not os.path.exists(home(file)):
+                    raise Refused(f"{was} is still in {old}, and not in {new}. Move the folder first, then change it here.")
+            for name, entry in models.items():
+                entry["file"] = files[name]
                 if companions := entry.get("companions"):
                     entry["companions"] = {key: moved(image) for key, image in companions.items()}
-            already = any(Path(home(folder)) == Path(home(new)) != start for folder in listed)
-            data["modelDirectories"] = [new if Path(home(folder)) == start else folder
-                                        for folder in listed if not (already and Path(home(folder)) == start)]
+            already = any(self._same(folder, new) and not self._same(folder, old) for folder in listed)
+            kept = []
+            for folder in listed:
+                if not self._same(folder, old):
+                    kept.append(folder)
+                elif not already and new not in kept:
+                    kept.append(new)
+            data["modelDirectories"] = kept
         self.rescan()
 
     def remove_model_directory(self, path: str) -> None:
@@ -527,8 +538,28 @@ class App:
     def _path(data: dict, model: str) -> Path:
         return Path(home(data["models"][model]["file"]))
 
+    @staticmethod
+    def _same(folder: str, other: str) -> bool:
+        """Whether two paths name one folder, as written or through links."""
+        return Path(home(folder)) == Path(home(other)) or scanner.real(folder) == scanner.real(other)
+
+    @staticmethod
+    def _below(file: str, folder: str) -> Path | None:
+        """The part of a path below a folder, as written or else through links; None if it isn't under it."""
+        path, top = Path(home(file)), scanner.real(folder)
+        if path.is_relative_to(home(folder)):
+            return path.relative_to(home(folder))
+        # The file may itself be a link to somewhere else, so first see whether one of its folders is this one
+        for parent in path.parents:
+            if os.path.realpath(parent) == top:
+                return path.relative_to(parent)
+        real = Path(scanner.real(file))
+        return real.relative_to(top) if real.is_relative_to(top) else None
+
     def _folder(self, data: dict, model: str) -> str:
-        """The listed folder the model's file is under, as written, or nothing. The innermost one, if one is inside another."""
-        file = self._path(data, model)
-        around = [folder for folder in data["modelDirectories"] if file.is_relative_to(home(folder))]
-        return max(around, key=lambda folder: len(Path(home(folder)).parts), default="")
+        """The listed folder the model's file is under, or nothing. The innermost one, if one is inside another."""
+        file = data["models"][model]["file"]
+        around = {folder: below for folder in data["modelDirectories"] if (below := self._below(file, folder)) is not None}
+        # A folder that holds the path as written counts before one reached through links
+        written = [folder for folder in around if Path(home(file)).is_relative_to(home(folder))]
+        return min(written or around, key=lambda folder: len(around[folder].parts), default="")

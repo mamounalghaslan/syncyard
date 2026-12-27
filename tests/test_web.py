@@ -96,7 +96,7 @@ def test_every_action_is_reachable(web, tmp_path):
     assert post(web, "/api/config/restore", {}).status == 200
     web.app.store.refresh()
     listed = web.app.store.data["modelDirectories"][0]
-    (tmp_path / "moved").mkdir()
+    os.rename(listed, tmp_path / "moved")
     for path, body in (("change", {"old": listed, "new": str(tmp_path / "moved")}), ("remove", {"path": str(tmp_path / "moved")})):
         assert post(web, "/api/model-directories/" + path, body).status == 200
         r = post(web, "/api/model-directories/" + path, body)
