@@ -1,10 +1,12 @@
 import http.server
+import json
 import threading
 
 import pytest
+from conftest import wait
 from fake_hub import FakeHub
 
-from syncyard.ratings import Source, Unreachable, find, likes, searches, source
+from syncyard.ratings import Ratings, Source, Unreachable, find, likes, searches, source
 
 REV = "a" * 40
 
@@ -166,3 +168,133 @@ def test_never_sent_on_to_another_server(sends_away):
         with pytest.raises(Unreachable):
             likes("right/Wren", f"http://127.0.0.1:{sends_away.server_address[1]}")
         assert hub.asked == []
+
+
+# ---- Checking them all, and keeping them
+
+OTHER = "f" * 40
+
+
+def check(ratings, wanted):
+    assert ratings.refresh(wanted)
+    wait(lambda: ratings.progress()["of"] == 0)
+
+
+def rated(name, revision, count):
+    return {"page": name, "revision": revision, "likes": count}
+
+
+@pytest.fixture
+def hub():
+    with FakeHub() as hub:
+        hub.pages = {"right/Wren-1B": page(7, ["Wren-1B.gguf"], [REV]), "right/Oak-3B": page(5, ["Oak-3B.gguf"], [OTHER])}
+        yield hub
+
+
+@pytest.fixture
+def birds(tmp_path):
+    """What is asked about: two downloaded models."""
+    return [("wren", downloaded(tmp_path / "wren", "Wren-1B.gguf"), tmp_path), ("oak", downloaded(tmp_path / "oak", "Oak-3B.gguf", OTHER), tmp_path)]
+
+
+@pytest.fixture
+def ratings(tmp_path, hub):
+    return Ratings(tmp_path / "state" / "ratings.json", hub.url)
+
+
+def test_refresh_saves(tmp_path, hub, birds, ratings):
+    assert ratings.progress() == {"checking": 0, "of": 0, "checked": 0, "error": ""}
+    check(ratings, [*birds, ("other", tmp_path / "other.gguf", tmp_path)])
+    assert ratings.models == {"wren": rated("right/Wren-1B", REV, 7), "oak": rated("right/Oak-3B", OTHER, 5)}
+    assert ratings.progress()["checked"] > 0 and ratings.progress()["error"] == ""
+    again = Ratings(ratings.path, hub.url)  # after a restart
+    assert again.models == ratings.models and again.progress() == ratings.progress()
+    hub.pages["right/Wren-1B"]["likes"] = 9
+    hub.asked.clear()
+    check(ratings, birds)
+    assert ratings.models["wren"]["likes"] == 9
+    assert hub.asked == ["/api/models/right/Wren-1B", "/api/models/right/Oak-3B"]  # known pages aren't searched again
+
+
+def test_trouble_keeps_what_was_saved(hub, birds, ratings):
+    check(ratings, birds)
+    checked = ratings.progress()["checked"]
+    hub.pages["right/Wren-1B"]["likes"] = hub.pages["right/Oak-3B"]["likes"] = 100
+    hub.status = [200, 429]
+    check(ratings, birds)
+    assert ratings.models == {"wren": rated("right/Wren-1B", REV, 100), "oak": rated("right/Oak-3B", OTHER, 5)}
+    assert "too many" in ratings.progress()["error"] and ratings.progress()["checked"] == checked
+    assert Ratings(ratings.path, hub.url).models == ratings.models
+    hub.status = None
+    check(ratings, birds)
+    assert ratings.models["oak"]["likes"] == 100 and ratings.progress()["error"] == "" and ratings.progress()["checked"] > checked
+
+
+def test_a_drive_that_is_away_keeps_its_ratings(tmp_path, hub, birds, ratings):
+    check(ratings, birds)
+    (tmp_path / "wren").rename(tmp_path / "unplugged")
+    hub.pages["right/Wren-1B"]["likes"] = 8
+    check(ratings, birds)
+    assert ratings.models["wren"] == rated("right/Wren-1B", REV, 8)
+
+
+def test_another_download_is_looked_up_again(tmp_path, hub, birds, ratings):
+    check(ratings, birds)
+    hub.pages["new/Wren-1B"] = page(3, ["Wren-1B.gguf"], ["9" * 40])
+    downloaded(tmp_path / "wren", "Wren-1B.gguf", "9" * 40)
+    check(ratings, birds)
+    assert ratings.models["wren"] == rated("new/Wren-1B", "9" * 40, 3)
+
+
+def test_a_page_that_is_gone(tmp_path, hub, birds, ratings):
+    check(ratings, birds)
+    hub.pages["moved/Wren-1B"] = hub.pages.pop("right/Wren-1B")
+    del hub.pages["right/Oak-3B"]
+    check(ratings, birds)
+    assert ratings.models == {"wren": rated("moved/Wren-1B", REV, 7)}
+
+
+def test_models_that_were_not_asked_about_keep_theirs(hub, birds, ratings):
+    check(ratings, birds)
+    check(ratings, birds[:1])
+    assert set(ratings.models) == {"wren", "oak"}
+
+
+def test_two_files_of_one_download_are_searched_for_once(tmp_path, hub, ratings):
+    hub.pages["right/Wren-1B"]["files"].append("Wren-1B-Q4.gguf")
+    check(ratings, [("one", downloaded(tmp_path / "wren", "Wren-1B.gguf"), tmp_path), ("two", downloaded(tmp_path / "wren", "Wren-1B-Q4.gguf"), tmp_path)])
+    assert ratings.models == {"one": rated("right/Wren-1B", REV, 7), "two": rated("right/Wren-1B", REV, 7)}
+    assert hub.asked == ["/api/models"]
+
+
+def test_one_check_at_a_time_with_progress(hub, birds, ratings):
+    hub.gate = threading.Event()
+    before = ratings.models
+    assert ratings.refresh(birds) and not ratings.refresh(birds)
+    assert ratings.progress()["of"] == 2 and ratings.progress()["checking"] == 1
+    hub.gate.set()
+    wait(lambda: ratings.progress()["of"] == 0)
+    assert before == {} and len(ratings.models) == 2  # replaced, not edited
+
+
+@pytest.mark.parametrize("text", ["", "{ nope", "[]", '{"models": 3}', '{"checked": "x", "models": {"wren": 3}}',
+                                  '{"models": {"wren": {"page": "../x/y", "revision": "", "likes": 9}, "oak": {"page": "a/b", "revision": "", "likes": "9"}}}'])
+def test_a_broken_file_means_no_ratings(hub, birds, ratings, text):
+    ratings.path.parent.mkdir(exist_ok=True)
+    ratings.path.write_text(text)
+    ratings = Ratings(ratings.path, hub.url)
+    assert ratings.models == {} and ratings.progress()["checked"] == 0
+    check(ratings, birds)
+    assert set(json.loads(ratings.path.read_text())["models"]) == {"wren", "oak"}
+
+
+def test_ratings_that_cannot_be_saved(hub, birds, ratings):
+    ratings.path.parent.write_text("a file where the folder should be")
+    check(ratings, birds)
+    assert len(ratings.models) == 2 and "couldn't be saved" in ratings.progress()["error"]
+
+
+def test_nothing_unexpected_leaves_a_check_running(hub, birds, ratings, monkeypatch, capsys):
+    monkeypatch.setattr("syncyard.ratings.source", lambda *_: 1 / 0)
+    check(ratings, birds)
+    assert ratings.progress()["error"] and "ZeroDivisionError" in capsys.readouterr().err

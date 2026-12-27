@@ -47,7 +47,7 @@ While the setup file has a mistake, every change that would save to it is refuse
 
 You may rely on the addresses, the fields they take, and the answer fields named in this document. A later version may add fields, so ignore those you don't know.
 
-These hold text for people, and the wording may change: `error`, `notice`, `configError`, `note`, `lostDefault`, `versionText` and `log`. Runtime descriptions, versions and settings come from the setup file; [its schema](../src/syncyard/syncyard.schema.json) describes them.
+These hold text for people, and the wording may change: `error` (also the one in `ratings`), `notice`, `configError`, `note`, `lostDefault`, `versionText` and `log`. Runtime descriptions, versions and settings come from the setup file; [its schema](../src/syncyard/syncyard.schema.json) describes them.
 
 Syncyard looks at the model folders only when asked: by `/api/rescan`, and when a model is started, a folder is added, changed or removed, or a runtime is added. Editing the setup file by hand doesn't make it look. The page asks every 30 seconds. A program that shows the models should call `/api/rescan` when it begins, and now and then after that.
 
@@ -74,6 +74,7 @@ Syncyard looks at the model folders only when asked: by `/api/rescan`, and when 
 | `notice` | A sentence about something Syncyard couldn't do by itself, or `null`: when a model became ready, Pi wasn't updated or the result couldn't be saved; or a rescan couldn't add new models. It stays until a model is started or stopped, or Syncyard restarts. |
 | `configError` | What is wrong with the setup file, or `null`. Syncyard then uses the last one that worked, or an empty setup with the included runtimes if none ever did. |
 | `canRestore` | There is a setup that worked, for `/api/config/restore`. |
+| `ratings` | How the check for ratings goes: `checking` (which model it is at, counted from 1) and `of` (how many), both 0 when none is going on; `checked`, when one last reached its end, in seconds since 1970, or 0; and `error`, why the last one stopped, or `""`. |
 | `revision` | A number that changes when `/api/overview` is worth asking again. Compare it only for being the same. |
 
 The values of `state`:
@@ -112,6 +113,12 @@ An example, from the test setup with a stand-in runtime called `fake`:
   "notice": null,
   "configError": null,
   "canRestore": true,
+  "ratings": {
+    "checking": 0,
+    "of": 0,
+    "checked": 1790000000.0,
+    "error": ""
+  },
   "revision": 1790000000123
 }
 ```
@@ -153,6 +160,7 @@ Each of `models`:
 | `favorite` | It has a star. All files with one title have it or don't, when set through `/api/favorite`. |
 | `runtimes` | The runtimes that open this kind of file. |
 | `current` | The version that last became ready, or `null`. |
+| `rating` | `page`, the Hugging Face page the file was downloaded from, such as `owner/name`, and `likes`, how many it had at the last check. `null` if it isn't known. |
 | `versions` | Saved versions, oldest first: `name`, `runtime`, `settings`, `extraArguments`, `favorite` and `told`. |
 | `harness` | `in` (Pi has it), `linked` (Syncyard looks after it) and `differences`. |
 
@@ -248,6 +256,7 @@ An example, from the test setup. It has one extra weight file, in `/models/extra
       "away": false,
       "family": "",
       "favorite": false,
+      "rating": null,
       "size": 0,
       "new": false,
       "thinking": false,
@@ -286,6 +295,7 @@ An example, from the test setup. It has one extra weight file, in `/models/extra
       "away": false,
       "family": "",
       "favorite": false,
+      "rating": null,
       "size": 0,
       "new": true,
       "thinking": false,
@@ -496,6 +506,16 @@ Any other new path that already belongs to another model is refused. If the movi
 | Field | Type | |
 |---|---|---|
 | `path` | text | A listed folder. |
+
+## `/api/ratings/refresh`
+
+`POST`, no fields. Ask Hugging Face how many likes the models' pages have, and keep the answers. It answers `{}` at once: follow `ratings` in `/api/state`, then read `rating` in `/api/overview`. Refused while a check is going on.
+
+**This is the only address that makes Syncyard go online**, and it does so only when asked. It uses no account, and sends `https://huggingface.co` the names of model files and folders, to search for, and the revisions they were downloaded at.
+
+A model is looked up only if it was downloaded with Hugging Face's own tools, which leave the revision in a `.cache/huggingface` folder beside the file. The page that has both the file and that revision is the right one. Later checks go straight to that page, also while the model's folder isn't connected.
+
+If Hugging Face can't be reached or refuses, the check stops, `error` says why, and every rating it didn't get to stays as it was. A page that is gone leaves no rating. Ratings are kept in `ratings.json` in the folder given with `--state`, not in the setup file.
 
 ## `/api/config/restore`
 

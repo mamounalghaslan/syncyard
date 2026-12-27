@@ -7,6 +7,7 @@ import threading
 
 import pytest
 from conftest import wait
+from fake_hub import FakeHub
 
 from syncyard import cli
 from syncyard.app import App
@@ -115,9 +116,22 @@ def test_every_action_is_reachable(web, tmp_path):
         assert r.status == 400 and "isn't one of your model folders" in json.loads(r.text)["error"]
     assert post(web, "/api/favorite", {"model": "a", "version": "", "favorite": True}).status == 200
     assert post(web, "/api/favorite", {"model": "a", "version": "Large", "favorite": False}).status == 200
+    assert post(web, "/api/ratings/refresh", {}).status == 200
     for path, body in (("put", {"model": "a"}), ("remove", {"name": "a", "provider": "fake"}), ("update-all", {})):
         r = post(web, "/api/harness/" + path, body)
         assert r.status in (200, 400) and "unexpected" not in r.text
+
+
+def test_goes_online_only_when_asked(web):
+    with FakeHub() as hub:
+        web.app.ratings.hub = hub.url
+        assert post(web, "/api/start", {"model": "a", "version": "First"}).status == 200
+        wait(lambda: json.loads(ask(web, "GET", "/api/state").text)["state"] == "running")
+        assert post(web, "/api/rescan", {}).status == ask(web, "GET", "/api/overview").status == 200
+        for _ in range(10):
+            web.app.tick()
+        assert post(web, "/api/ratings/refresh", {}, {}).status == 403
+        assert hub.asked == []
 
 
 def test_other_accounts_are_refused(web, monkeypatch):

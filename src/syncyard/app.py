@@ -15,6 +15,7 @@ from . import scan as scanner
 from .command import CommandError, build, errors, home
 from .config import Broken, Store
 from .pi import Entry, HarnessError, Pi, Wanted, chosen
+from .ratings import HUB, Ratings
 from .runner import Runner, RunnerError, Unit, find_program, gpu_memory, listeners, listening, ready, served_efforts, served_name, soon_served_name
 
 GPU_EVERY = 2  # seconds between looks at the GPU
@@ -26,8 +27,9 @@ class Refused(RuntimeError):
 
 
 class App:
-    def __init__(self, store: Store, runner: Runner, page: bool = True):
+    def __init__(self, store: Store, runner: Runner, page: bool = True, hub: str = HUB):
         self.store, self.runner = store, runner
+        self.ratings = Ratings(store.state / "ratings.json", hub)
         self.page = page  # whether Syncyard serves its own page
         self._starting = threading.Lock()  # held while a start is being handled, so a second one is refused
         self._turn = threading.Lock()  # held while looking at the running model or changing it
@@ -233,7 +235,7 @@ class App:
         shown["page"] = data["runtimes"].get(shown["runtime"], {}).get("page", "/")
         gpu = self._gpu_memory()
         return shown | {"gpu": {"used": gpu[0], "total": gpu[1]} if gpu else None, "notice": self._notice,
-                        "configError": self.store.error, "canRestore": self.store.restorable, "revision": self._current_revision()}
+                        "configError": self.store.error, "canRestore": self.store.restorable, "ratings": self.ratings.progress(), "revision": self._current_revision()}
 
     def _gpu_memory(self) -> tuple[int, int] | None:
         if time.monotonic() - self._gpu[0] >= GPU_EVERY:
@@ -250,12 +252,20 @@ class App:
         file = self.pi.file
         with self._revision_lock:
             programs = [find_program(home(r["command"][0])) for r in self.store.data["runtimes"].values()]
-            shown = (programs, id(self.store.data), self.store.error, id(self._scan), stamp(file), stamp(file.with_name("settings.json")))
+            ratings = self.ratings.models
+            shown = (programs, id(self.store.data), self.store.error, id(self._scan), id(ratings), stamp(file), stamp(file.with_name("settings.json")))
             if shown != self._shown:
                 # Keep what was compared, so its id can't be given to something new
-                self._shown, self._kept = shown, (self.store.data, self._scan)
+                self._shown, self._kept = shown, (self.store.data, self._scan, ratings)
                 self._revision += 1
             return self._revision
+
+    @staticmethod
+    def _cards(data: dict) -> Iterator[tuple[str, dict, str]]:
+        """The models that are shown, each with its listed folder: not the hidden ones, nor those under no listed folder."""
+        for name, entry in data["models"].items():
+            if not entry.get("hidden") and (folder := scanner.holder(entry["file"], data["modelDirectories"])):
+                yield name, entry, folder
 
     def overview(self) -> dict:
         data, found = self.store.data, {scanner.real(m.file): m for m in self._scan.models}
@@ -265,17 +275,15 @@ class App:
             entries, error = [], str(e)
         linked = data["harnesses"].get("pi", {}).get("models", [])
         by_name = {name: e for name in data["models"] if (e := self._chosen(data, entries, name))}
-        models = []
-        for name, entry in data["models"].items():
-            folder = scanner.holder(entry["file"], data["modelDirectories"])
-            if entry.get("hidden") or not folder:  # one under no listed folder has no card
-                continue
+        models, ratings = [], self.ratings.models
+        for name, entry, folder in self._cards(data):
             size, seen = self._size(self._path(data, name)), found.get(scanner.real(entry["file"]))
             models.append({
                 "name": name, "title": self._title(name, entry), "file": entry["file"], "missing": size is None,
                 "folder": folder, "away": size is None and bool(self._away(data, name)),
                 "family": family.parts[0] if (family := scanner.below(entry["file"], folder)) and len(family.parts) > 1 else "",
                 "size": seen.size if seen else size or 0, "favorite": entry.get("favorite", False),
+                "rating": {key: ratings[name][key] for key in ("page", "likes")} if name in ratings else None,
                 "new": "current" not in entry, "thinking": entry.get("thinking", False), "companions": entry.get("companions", {}),
                 "runtimes": scanner.openers(Path(entry["file"]), data["runtimes"]), "current": entry.get("current"),
                 "versions": [{"extraArguments": [], "favorite": False} | v | {"told": self._told(data, name, v)} for v in entry["versions"]],
@@ -368,6 +376,12 @@ class App:
     @staticmethod
     def _title(name: str, entry: dict) -> str:
         return entry.get("title") or name
+
+    def refresh_ratings(self) -> None:
+        """Ask Hugging Face how many likes the models' pages have. Nothing else in Syncyard goes online."""
+        data = self.store.data
+        if not self.ratings.refresh([(name, self._path(data, name), Path(home(folder))) for name, _, folder in self._cards(data)]):
+            raise Refused("Ratings are being checked already.")
 
     # ---- Harnesses
 

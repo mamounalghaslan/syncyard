@@ -9,7 +9,9 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
-from conftest import FAKE_SERVER, free_port, put, wait
+from conftest import FAKE_SERVER, NO_HUB, free_port, put, wait
+from fake_hub import FakeHub
+from test_ratings import REV, downloaded, page
 from test_scan import gguf, old
 
 from syncyard.app import App, Refused
@@ -23,7 +25,7 @@ def app(store):
     file.parent.mkdir()
     file.write_text('{"providers": {}}')
     runner = Runner(f"syncyard-test-{os.getpid()}.service")
-    yield App(store, runner)
+    yield App(store, runner, hub=NO_HUB)
     runner.stop()
 
 
@@ -1332,3 +1334,24 @@ def test_family_is_the_first_folder_below(app, tmp_path):
     old(folder / "wren-1b.fake")
     app.rescan()
     assert (model(app, "wren-1b")["family"], model(app, "a")["family"]) == ("birds", "")
+
+
+# ---- Ratings
+
+def test_ratings_in_the_overview(app, tmp_path):
+    assert app.state()["ratings"] == {"checking": 0, "of": 0, "checked": 0, "error": ""} and model(app, "a")["rating"] is None
+    file = downloaded(tmp_path / "models", "a.fake")
+    downloaded(tmp_path / "models", "b.fake")
+    edit(app, lambda d: d["models"]["b"].update(hidden=True))
+    with FakeHub() as hub:
+        hub.pages = {"right/a": page(1234, [file.name, "b.fake"], [REV])}
+        app.ratings.hub, hub.gate = hub.url, threading.Event()
+        app.refresh_ratings()
+        assert app.state()["ratings"]["of"] == 1  # a hidden model isn't asked about
+        with pytest.raises(Refused, match="Ratings are being checked already"):
+            app.refresh_ratings()
+        before = app.state()["revision"]
+        hub.gate.set()
+        wait(lambda: app.state()["ratings"]["of"] == 0)
+    assert app.state()["revision"] != before
+    assert model(app, "a")["rating"] == {"page": "right/a", "likes": 1234}

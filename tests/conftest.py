@@ -14,6 +14,7 @@ from syncyard.runner import Runner
 from syncyard.web import serve
 
 FAKE_SERVER = str(Path(__file__).with_name("fake_server.py"))
+NO_HUB = "http://127.0.0.1:9"  # nobody answers there, so no test can go online
 
 
 def free_port() -> int:
@@ -83,7 +84,7 @@ def store(config, tmp_path) -> Store:
 @pytest.fixture
 def web(store):
     runner = Runner(f"syncyard-test-{os.getpid()}.service")
-    server = serve(App(store, runner), 0)
+    server = serve(App(store, runner, hub=NO_HUB), 0)
     threading.Thread(target=server.serve_forever, args=(0.05,), daemon=True).start()
     yield server
     server.shutdown()

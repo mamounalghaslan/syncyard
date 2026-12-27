@@ -1,13 +1,19 @@
 """How many likes a model's page on Hugging Face has. The only part of Syncyard that goes online, and only when asked."""
 import http.client
 import json
+import math
 import re
+import sys
+import threading
+import time
+import traceback
 import urllib.error
 import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import quote, urlencode, urlsplit
 
+from .files import write_atomic
 from .scan import PART
 
 HUB = "https://huggingface.co"
@@ -115,3 +121,81 @@ def find(source: Source, hub: str = HUB) -> tuple[str, int] | None:
             if page.get("sha") == source.revision or _ask(f"{hub}/api/models/{quote(name)}/revision/{source.revision}") is not None:
                 return name, _likes(page)
     return None
+
+
+class Ratings:
+    """The ratings by model, as they were at the last check."""
+    def __init__(self, path: Path, hub: str = HUB):
+        self.path, self.hub = path, hub
+        self._lock = threading.Lock()  # held while these change together
+        self._running = False
+        self._at = (0, 0)  # which model is being checked, of how many
+        self._error = ""
+        self.models: dict[str, dict] = {}  # never edited, only replaced
+        self._checked = 0.0
+        self._read()
+
+    def _read(self) -> None:
+        try:
+            data = json.loads(self.path.read_text("utf-8"))
+        except (OSError, ValueError, RecursionError):
+            return
+        if not isinstance(data, dict) or not isinstance(data.get("models"), dict):
+            return
+        self.models = {name: {key: rating[key] for key in ("page", "revision", "likes")} for name, rating in data["models"].items() if self._good(rating)}
+        checked = data.get("checked")
+        if isinstance(checked, (int, float)) and not isinstance(checked, bool) and math.isfinite(checked):
+            self._checked = checked
+
+    @staticmethod
+    def _good(rating: object) -> bool:
+        return (isinstance(rating, dict) and is_page(rating.get("page")) and isinstance(rating.get("revision"), str)
+                and isinstance(count := rating.get("likes"), int) and not isinstance(count, bool) and count >= 0)
+
+    def progress(self) -> dict:
+        with self._lock:
+            return {"checking": self._at[0], "of": self._at[1], "checked": self._checked, "error": self._error}
+
+    def refresh(self, wanted: list[tuple[str, Path, Path]]) -> bool:
+        """Check these models, given by name, file and model folder. False if a check is still going on."""
+        with self._lock:
+            if self._running:
+                return False
+            self._running, self._at, self._error = True, (min(1, len(wanted)), len(wanted)), ""
+        threading.Thread(target=self._check, args=(wanted,), daemon=True).start()
+        return True
+
+    def _check(self, wanted: list[tuple[str, Path, Path]]) -> None:
+        models, found, error = dict(self.models), {}, ""
+        try:
+            for i, (name, file, top) in enumerate(wanted, 1):
+                self._at = i, len(wanted)
+                if rating := self._rate(models.get(name), source(file, top), found):
+                    models[name] = rating
+                else:
+                    models.pop(name, None)
+        except Unreachable as e:
+            error = str(e)  # the rest keep what they had
+        except Exception:
+            traceback.print_exc(file=sys.stderr)
+            error = "Something unexpected went wrong while checking ratings. Syncyard's log has the details."
+        checked = self._checked if error else time.time()
+        try:
+            write_atomic(self.path, json.dumps({"checked": checked, "models": models}, indent=2, ensure_ascii=False) + "\n")
+        except OSError as e:
+            error = error or f"The ratings couldn't be saved. {e}"
+        with self._lock:
+            self.models, self._checked, self._error = models, checked, error
+            self._running, self._at = False, (0, 0)
+
+    def _rate(self, saved: dict | None, here: Source | None, found: dict[str, tuple[str, int] | None]) -> dict | None:
+        if saved and (not here or here.revision == saved["revision"]):  # without a note, such as on a drive that is away, the page is still known
+            count = likes(saved["page"], self.hub)
+            if count is not None:
+                return saved | {"likes": count}
+        if not here:
+            return None
+        if here.revision not in found:
+            found[here.revision] = find(here, self.hub)
+        page = found[here.revision]
+        return {"page": page[0], "revision": here.revision, "likes": page[1]} if page else None

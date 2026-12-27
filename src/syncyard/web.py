@@ -38,6 +38,7 @@ ACTIONS = {
     "/api/model-directories/add": ("add_model_directory", {"path": TEXT}),
     "/api/model-directories/change": ("change_model_directory", {"old": TEXT, "new": TEXT}),
     "/api/model-directories/remove": ("remove_model_directory", {"path": TEXT}),
+    "/api/ratings/refresh": ("refresh_ratings", {}),
     "/api/config/restore": ("restore_config", {}),
 }
 
