@@ -75,6 +75,14 @@ def test_state_tells_the_context(app):
     assert app.state()["context"] == 0
 
 
+def test_no_context_for_a_version_edited_since_its_start(app):
+    app.start("a", "First")
+    assert settle(app)["context"] == 2048
+    edit(app, lambda d: d["models"]["a"]["versions"][0]["settings"].update(context=8192))
+    s = app.state()
+    assert (s["state"], s["older"], s["context"]) == ("running", True, 0)
+
+
 def test_start_never_adds_to_pi(app):
     app.start("a", "First")
     settle(app)

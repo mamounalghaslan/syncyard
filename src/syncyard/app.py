@@ -217,7 +217,8 @@ class App:
                       "version": version["name"] if version else run.version, "port": run.port, "since": run.since}
         if unit.state == "on":
             older = not version or self._digest(data, run.model, version) != run.digest
-            if version and "context" not in (told := self._told(data, run.model, version))["guessed"]:
+            # An edited version doesn't say what the server was started with
+            if not older and "context" not in (told := self._told(data, run.model, version))["guessed"]:
                 shown["context"] = told["context"]
             shown |= {"state": "running" if self._is_ready(unit) else "loading", "older": older, "canRestart": older and bool(version)}
         elif run:
