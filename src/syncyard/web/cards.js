@@ -1,7 +1,8 @@
 // The shelf of the Models page: every model as a card, and below them what no runtime opens.
-import { $, chooseDirectory, data, el, runtimeClass, size, state } from "./app.js"
+import { $, chooseDirectory, data, el, keepFocus, runtimeClass, size, state } from "./app.js"
 
-let filter = "" // a runtime's name, or every one
+const KEPT = "syncyard.cards" // where the browser keeps the order
+let filter = "", favorites = false // a runtime's name, or every one; only what has a star
 let opened = "", open = () => {} // the open model's name, and what opens one: (name, runtime, version)
 
 export const runtimesOf = m => [...new Set([...m.runtimes, ...m.versions.map(v => v.runtime)])]
@@ -11,12 +12,47 @@ export const isOn = m => m.name === state.model && ["loading", "running"].includ
 const cards = () => [...Map.groupBy(data.models, m => m.title)].map(([title, files]) => ({ title, files }))
 export const cardOf = name => cards().find(c => c.files.some(m => m.name === name))
 
+// ---- The order
+
+const names = new Intl.Collator("en", { numeric: true, sensitivity: "base" })
+const ways = { name: "Name", size: "Size" }
+const biggest = card => Math.max(...card.files.map(m => m.size))
+const familyOf = card => card.files.find(m => m.family)?.family ?? ""
+const starred = card => card.files.some(m => m.favorite)
+const starredVersions = card => card.files.flatMap(m => m.versions.filter(v => v.favorite).map(v => [m, v]))
+
+let order = { by: "name", down: false, families: false }
+try {
+  const { by, down, families } = JSON.parse(localStorage.getItem(KEPT)) ?? {}
+  if (Object.hasOwn(ways, by)) order = { by, down: down === true, families: families === true }
+} catch {} // nothing kept, or nothing that makes sense
+
+// "down" begins with the largest, or with Z. What is equal goes by name.
+export function arrange(cards, by, down) {
+  const way = down ? -1 : 1, byName = (a, b) => names.compare(a.title, b.title)
+  return cards.toSorted((a, b) => by === "name" ? way * byName(a, b) : way * (biggest(a) - biggest(b)) || byName(a, b))
+}
+
+function reorder(change) {
+  Object.assign(order, change)
+  try { localStorage.setItem(KEPT, JSON.stringify(order)) } catch {} // then it lasts until the page is closed
+  keepFocus(drawShelf)
+}
+
+// ---- Drawing
+
 // A button that is pressed or not, and gets the keyboard back after a redraw
 export function pressed(b, key, on, go) {
   b.dataset.key = key
   b.setAttribute("aria-pressed", on)
   b.onclick = go
   return b
+}
+
+export function star(b, on, go) {
+  b.textContent = on ? "★" : "☆"
+  b.title = on ? "Remove from favorites" : "Add to favorites"
+  return pressed(b, b.getAttribute("aria-label"), on, go)
 }
 
 export const gone = m => m.away ? "not connected" : m.missing ? "file missing" : ""
@@ -46,6 +82,12 @@ function drawCard(card) {
     open(m.name, runtimesOf(m).includes(filter) ? filter : undefined)
   }
   head.append(title)
+  if (starred(card)) {
+    const fav = el("span", "★", "fav")
+    fav.setAttribute("role", "img")
+    fav.setAttribute("aria-label", "Favorite")
+    head.append(fav)
+  }
   for (const m of card.files) {
     const file = el("span")
     for (const rt of runtimesOf(m)) file.append(el("span", rt, runtimeClass(rt)), " ")
@@ -54,7 +96,16 @@ function drawCard(card) {
   }
   row.append(sizes)
   if (mark) row.append(el("span", mark[0], "tag " + mark[1]))
-  box.append(head, row, el("div", marks(card), "marks"))
+  box.append(head, row)
+  for (const [m, v] of starredVersions(card)) {
+    const b = el("button", undefined, "favv")
+    b.append(el("i", "★ "), v.name)
+    b.title = "Open with this version"
+    b.dataset.key = `favorite ${m.name} ${v.name}`
+    b.onclick = () => open(m.name, v.runtime, v.name)
+    box.append(b)
+  }
+  box.append(el("div", marks(card), "marks"))
   return box
 }
 
@@ -80,6 +131,13 @@ function heading(text, n) {
   return h
 }
 
+// The cards in one piece, or a piece for each family, with the ones without a family last
+function sections(cards) {
+  if (!order.families) return cards.length ? [grid(cards.map(drawCard))] : []
+  return [...Map.groupBy(cards, familyOf)].sort(([a], [b]) => !a - !b || names.compare(a, b))
+    .flatMap(([family, some]) => [heading(family || "No family", some.length), grid(some.map(drawCard))])
+}
+
 export function drawCards(name, go) {
   opened = name
   open = go
@@ -89,20 +147,36 @@ export function drawCards(name, go) {
 function drawShelf() {
   if (filter && !data.runtimes[filter]) filter = ""
   $("filter").replaceChildren(...["", ...Object.keys(data.runtimes)].map(rt =>
-    pressed(el("button", rt || "All"), "filter " + rt, rt === filter, () => { filter = rt; drawShelf() })))
+    pressed(el("button", rt || "All"), "filter " + rt, rt === filter, () => { filter = rt; keepFocus(drawShelf) })))
+  $("favorites").setAttribute("aria-pressed", favorites)
+  $("family").checked = order.families
+  $("sort").replaceChildren(...Object.entries(ways).map(([by, label]) => {
+    const now = by === order.by, b = pressed(el("button", label), "sort " + by, now, () => reorder({ by, down: now ? !order.down : by !== "name" }))
+    if (!now) return b
+    const arrow = el("span", order.down ? " ↓" : " ↑")
+    arrow.setAttribute("aria-hidden", true)
+    b.append(arrow)
+    b.title = "Press again to reverse"
+    return b
+  }))
   const q = $("search").value.trim().toLowerCase(), all = cards()
   const some = all.filter(({ title, files }) => (title + " " + files.map(m => m.name).join(" ")).toLowerCase().includes(q)
     && (!filter || files.some(m => runtimesOf(m).includes(filter))))
-  $("cards").replaceChildren(some.length ? grid(some.map(drawCard)) : el("p", all.length ? "No model matches." : "No models yet.", "dim"))
+  const liked = card => starred(card) || starredVersions(card).length > 0
+  $("cards").replaceChildren(...sections(arrange(favorites ? some.filter(liked) : some, order.by, order.down)))
+  if (!$("cards").children.length) $("cards").append(el("p", !all.length ? "No models yet." : favorites && !all.some(liked)
+    ? "No favorites yet. Open a model and star it, or one of its versions, to keep it here." : "No model matches.", "dim"))
   if (!data.modelDirectories.length) {
     const b = el("button", "Choose a model directory")
     b.onclick = chooseDirectory
     $("cards").append(b)
   }
-  const others = filter ? [] : data.others.filter(o => o.title.toLowerCase().includes(q))
+  const others = filter || favorites ? [] : data.others.filter(o => o.title.toLowerCase().includes(q))
   $("others").hidden = !others.length
   $("others").replaceChildren(heading("No runtime opens these", others.length), grid(others.map(drawOther)))
   $("found").textContent = `${several(all.length, "model")} in ${several(data.modelDirectories.length, "folder")}`
 }
 
 $("search").oninput = drawShelf
+$("favorites").onclick = () => { favorites = !favorites; drawShelf() }
+$("family").onchange = e => reorder({ families: e.target.checked })

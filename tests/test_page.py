@@ -146,7 +146,7 @@ def test_name_already_used(page):
 
 def test_save_and_rename(page, web):
     save(page, "Big", context="4096", delay="1")
-    newest = page.locator("#versions button").first
+    newest = page.locator("#versions .ver > :first-child").first
     expect(newest).to_contain_text("Big")
     assert newest.locator("li").all_inner_texts() == ["Context: 2,048 → 4,096", "Delay: default → 1"]
     button(page, "Rename", "#modelsPage").click()
@@ -276,7 +276,7 @@ def test_pi_card(page, web):
     assert setup(web)["harnesses"]["pi"]["models"] == ["a"]
     save(page, "Big", context="4096")
     start(page)
-    page.locator("#versions button").last.click()
+    page.locator("#versions .ver > :first-child").last.click()
     expect(card).to_contain_text("Loading this version changes Pi. Context: 4,096 → 2,048")
 
 
@@ -348,7 +348,7 @@ def test_one_file_two_runtimes(page, web):
     expect(page.locator("#versions")).to_contain_text("No version for this runtime yet")
     expect(page.locator("#f-context")).to_have_value("2048")
     button(page, "Save", "#modelsPage").click()
-    expect(page.locator("#versions button")).to_have_count(1)
+    expect(page.locator("#versions .ver")).to_have_count(1)
     assert [v["runtime"] for v in setup(web)["models"]["a"]["versions"]] == ["fake", "other"]
 
 
@@ -683,14 +683,14 @@ def test_a_context_that_is_only_guessed_is_not_compared(page, web):
     web.app.pi.file.parent.mkdir()
     button(page, "Add to Pi", "#harnesses").click()
     save(page, "Own context", context="")
-    page.locator("#versions button").last.click()
+    page.locator("#versions .ver > :first-child").last.click()
     expect(page.locator("#harnesses")).to_contain_text("matches")
     change(web, lambda d: d["models"]["a"].update(current="First"))
     Path(web.app.store.data["models"]["a"]["file"]).unlink()
     page.reload()
     open_card(page, "A")
-    page.locator("#versions button").first.click()
-    expect(page.locator("#versions button").first).to_have_attribute("aria-pressed", "true")
+    page.locator("#versions .ver > :first-child").first.click()
+    expect(page.locator("#versions .ver > :first-child").first).to_have_attribute("aria-pressed", "true")
     expect(page.locator("#harnesses")).not_to_contain_text("changes Pi")
 
 
@@ -716,7 +716,7 @@ def test_save_and_start_starts_what_was_saved(page, web):
 def test_double_click_saves_once(page, web):
     page.locator("#f-context").fill("4096")
     page.locator("#save").dblclick()
-    expect(page.locator("#versions button")).to_have_count(2)
+    expect(page.locator("#versions .ver")).to_have_count(2)
     page.wait_for_timeout(500)
     assert len(setup(web)["models"]["a"]["versions"]) == 2
 
@@ -785,3 +785,183 @@ def test_lost_default_is_shown_everywhere(page, web):
     web.app.pi.see([1])
     web.app.pi.file.with_name("settings.json").write_text('{"defaultProvider": "l", "defaultModel": "a"}')
     expect(page.locator("#notice")).to_contain_text("Pi's default model, a, isn't in its provider l any more")
+
+
+def titles(page):
+    return page.locator("#cards .card .open").all_inner_texts()
+
+
+def sections(page):
+    return page.locator("#cards .section").all_inner_texts()
+
+
+@pytest.fixture
+def shelf(page, web):
+    """Five made-up models: three birds, a tree, and one directly in the model folder."""
+    folder = Path(web.app.store.data["modelDirectories"][0])
+    for name in ("a", "b"):
+        (folder / f"{name}.fake").unlink()
+    models = {}
+    for name, below, size in [("Wren 1B", "birds", 3), ("Wren 10B", "birds", 9), ("Wren 2B", "birds", 5), ("Oak 3B", "trees", 5), ("Elm 7B", "", 1)]:
+        file = folder / below / (name.replace(" ", "-").lower() + ".fake")
+        settled(file)
+        os.truncate(file, size * 10**6)
+        os.utime(file, (time.time() - 60,) * 2)
+        models[file.stem] = {"title": name, "file": str(file), "companions": {}, "thinking": False, "current": "First", "versions": [
+            {"name": n, "runtime": "fake", "settings": {"context": c}, "extraArguments": []} for n, c in [("First", 2048), ("Second", 8192), ("Third", 1024)]]}
+    change(web, lambda d: d.update(models=models))
+    page.reload()
+    expect(page.locator("#cards .card")).to_have_count(5)
+    return page
+
+
+BY_NAME = ["Elm 7B", "Oak 3B", "Wren 1B", "Wren 2B", "Wren 10B"]
+
+
+def test_sorting(shelf):
+    assert titles(shelf) == BY_NAME
+    expect(button(shelf, "Name", "#sort")).to_have_attribute("aria-pressed", "true")
+    button(shelf, "Name", "#sort").click()
+    assert titles(shelf) == BY_NAME[::-1]
+    button(shelf, "Size", "#sort").click()
+    assert titles(shelf) == ["Wren 10B", "Oak 3B", "Wren 2B", "Wren 1B", "Elm 7B"]
+    shelf.keyboard.press("Enter")  # the button keeps the keyboard
+    assert titles(shelf) == ["Elm 7B", "Wren 1B", "Oak 3B", "Wren 2B", "Wren 10B"]
+    button(shelf, "Name", "#sort").click()
+    assert titles(shelf) == BY_NAME
+
+
+def test_by_family(shelf, web, tmp_path):
+    shelf.locator("#family").check()
+    assert sections(shelf) == ["birds 3", "trees 1", "No family 1"]
+    assert titles(shelf) == ["Wren 1B", "Wren 2B", "Wren 10B", "Oak 3B", "Elm 7B"]
+    button(shelf, "Size", "#sort").click()
+    assert sections(shelf) == ["birds 3", "trees 1", "No family 1"]
+    assert titles(shelf) == ["Wren 10B", "Wren 2B", "Wren 1B", "Oak 3B", "Elm 7B"]
+    owl = tmp_path / "more" / "birds" / "owl.fake"
+    settled(owl)
+    change(web, lambda d: (d["modelDirectories"].append(str(tmp_path / "more")),
+                           d["models"].update(owl={**d["models"]["wren-1b"], "title": "Owl 4B", "file": str(owl)})))
+    expect(shelf.locator("#cards .section").first).to_have_text("birds 4")
+    shelf.locator("#family").uncheck()
+    assert sections(shelf) == []
+
+
+def test_order_survives_a_reload(shelf):
+    button(shelf, "Size", "#sort").click()
+    button(shelf, "Size", "#sort").click()
+    shelf.locator("#family").check()
+    before = titles(shelf)
+    shelf.reload()
+    expect(shelf.locator("#cards .card")).to_have_count(5)
+    assert titles(shelf) == before and before[0] == "Wren 1B"
+    expect(shelf.locator("#family")).to_be_checked()
+    expect(button(shelf, "Size", "#sort")).to_have_attribute("aria-pressed", "true")
+
+
+@pytest.mark.parametrize("saved", ["{", "null", "[]", '"size"', '{"by": "toString", "down": true, "families": "yes"}', '{"by": 4}'])
+def test_a_saved_order_that_makes_no_sense(shelf, saved):
+    shelf.evaluate("s => localStorage.setItem('syncyard.cards', s)", saved)
+    shelf.reload()
+    expect(shelf.locator("#cards .card")).to_have_count(5)
+    assert titles(shelf) == BY_NAME and sections(shelf) == []
+    expect(shelf.locator("#family")).not_to_be_checked()
+
+
+def test_a_browser_that_keeps_nothing(shelf):
+    shelf.add_init_script("Object.defineProperty(window, 'localStorage', { get() { throw new Error('not allowed') } })")
+    shelf.reload()
+    expect(shelf.locator("#cards .card")).to_have_count(5)
+    assert titles(shelf) == BY_NAME
+    button(shelf, "Size", "#sort").click()
+    shelf.locator("#family").check()
+    assert titles(shelf)[0] == "Wren 10B" and len(sections(shelf)) == 3
+
+
+def test_a_favorite_model(shelf, web):
+    wren = card(shelf, "Wren 2B")
+    expect(wren.locator(".fav, .star")).to_have_count(0)
+    expect(wren.locator("button")).to_have_count(1)
+    open_card(shelf, "Wren 2B")
+    star = shelf.locator("#star")
+    expect(star).to_have_attribute("aria-pressed", "false")
+    star.click()
+    expect(wren.locator(".fav")).to_be_visible()
+    expect(star).to_have_attribute("aria-pressed", "true")
+    expect(shelf.locator("#cards .fav")).to_have_count(1)
+    assert setup(web)["models"]["wren-2b"]["favorite"] is True
+    star.click()
+    expect(wren.locator(".fav")).to_have_count(0)
+    expect(wren.locator("button")).to_have_count(1)
+    assert "favorite" not in setup(web)["models"]["wren-2b"]
+
+
+def test_one_starred_file_is_enough(shelf, web):
+    change(web, lambda d: (d["models"]["wren-10b"].update(title="Wren 2B", favorite=True)))
+    expect(card(shelf, "Wren 2B").locator(".fav")).to_be_visible()
+    open_card(shelf, "Wren 2B")
+    expect(shelf.locator("#star")).to_have_attribute("aria-pressed", "true")
+    shelf.locator("#star").click()
+    expect(card(shelf, "Wren 2B").locator(".fav")).to_have_count(0)
+
+
+def test_a_favorite_version(shelf, web):
+    open_card(shelf, "Oak 3B")
+    versions = shelf.locator("#versions .ver")
+    assert versions.locator("strong").all_inner_texts() == ["Third", "Second", "First"]
+    star = shelf.get_by_label("Favorite version First", exact=True)
+    star.click()
+    expect(star).to_have_attribute("aria-pressed", "true")
+    expect(star).to_be_focused()
+    assert versions.locator("strong").all_inner_texts() == ["First", "Third", "Second"]
+    expect(versions.nth(0)).to_contain_text("v1")
+    expect(versions.nth(1)).to_contain_text("v3")
+    expect(versions.nth(1)).to_contain_text("Context: 8,192 → 1,024")
+    expect(versions.nth(2)).to_contain_text("Context: 2,048 → 8,192")
+    assert [v.get("favorite") for v in setup(web)["models"]["oak-3b"]["versions"]] == [True, None, None]
+    shelf.get_by_label("Favorite version Third", exact=True).click()
+    favorites = card(shelf, "Oak 3B").locator("button.favv")
+    expect(favorites).to_have_count(2)
+    expect(card(shelf, "Oak 3B").locator(".fav")).to_have_count(0)
+    favorites.filter(has_text="Third").click()
+    expect(shelf.locator("#f-context")).to_have_value("1024")
+    shelf.locator("#f-context").fill("4096")
+    favorites.filter(has_text="First").click()
+    answer(shelf, "Keep editing")
+    expect(shelf.locator("#f-context")).to_have_value("4096")
+    favorites.filter(has_text="First").click()
+    answer(shelf, "Discard changes")
+    expect(shelf.locator("#f-context")).to_have_value("2048")
+    shelf.locator("#close").click()
+    favorites.filter(has_text="Third").click()
+    expect(shelf.locator("#f-context")).to_have_value("1024")
+
+
+def test_only_favorites(shelf, web):
+    settled(Path(web.app.store.data["modelDirectories"][0]) / "voices" / "choir.safetensors")
+    shelf.reload()
+    expect(shelf.locator("#others")).to_be_visible()
+    shelf.locator("#favorites").click()
+    expect(shelf.locator("#favorites")).to_have_attribute("aria-pressed", "true")
+    expect(shelf.locator("#cards")).to_have_text("No favorites yet. Open a model and star it, or one of its versions, to keep it here.")
+    expect(shelf.locator("#others")).to_be_hidden()
+    change(web, lambda d: (d["models"]["wren-1b"].update(favorite=True), d["models"]["oak-3b"]["versions"][1].update(favorite=True)))
+    expect(shelf.locator("#cards .card")).to_have_count(2)
+    assert titles(shelf) == ["Oak 3B", "Wren 1B"]
+    shelf.locator("#search").fill("elm")
+    expect(shelf.locator("#cards")).to_have_text("No model matches.")
+    shelf.locator("#search").fill("")
+    shelf.locator("#favorites").click()
+    expect(shelf.locator("#cards .card")).to_have_count(5)
+    expect(shelf.locator("#others")).to_be_visible()
+
+
+def test_a_star_leaves_typing_alone(shelf, web):
+    open_card(shelf, "Oak 3B")
+    before = setup(web)["models"]["oak-3b"]["versions"]
+    shelf.locator("#f-context").fill("4096")
+    shelf.locator("#star").click()
+    expect(card(shelf, "Oak 3B").locator(".fav")).to_be_visible()
+    expect(shelf.locator("#f-context")).to_have_value("4096")
+    expect(shelf.locator("#save")).to_be_enabled()
+    assert setup(web)["models"]["oak-3b"]["versions"] == before

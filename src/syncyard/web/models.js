@@ -1,6 +1,6 @@
 // The open card of the Models page: the settings of one model, its versions, and what a harness knows about it.
 import { $, act, api, askText, data, difference, el, focusOn, keepFocus, leave, quote, refresh, register, runtimeClass, setPage, size, state } from "./app.js"
-import { cardOf, drawCards, gone, isOn, pressed, runtimesOf } from "./cards.js"
+import { cardOf, drawCards, gone, isOn, pressed, runtimesOf, star } from "./cards.js"
 
 const EXTRA = "extraArguments"
 let name = "", runtime = "", version = "" // what is open, if anything; without a version, the newest
@@ -128,6 +128,8 @@ function drawAll() {
   form = { ...base, ...Object.fromEntries(typing) }
   $("title").textContent = model().title
   $("path").textContent = model().file
+  const favorite = cardOf(name).files.some(m => m.favorite)
+  star($("star"), favorite, () => setFavorite("", !favorite))
   drawFiles(); drawFields(); drawVersions(); drawHarness(); mark(); check()
 }
 
@@ -172,6 +174,9 @@ function drawFields() {
   for (const k of Object.keys(form)) if ($("f-" + k).value !== form[k]) $("f-" + k).value = form[k]
 }
 
+const setFavorite = (version, favorite) => act(() => api("favorite", { model: name, version, favorite }))
+
+// The newest first, but before them the ones with a star
 function drawVersions() {
   const list = versions()
   $("versions").replaceChildren(...list.map((v, i) => {
@@ -183,8 +188,11 @@ function drawVersions() {
       ul.append(...compare(values(list[i - 1]), values(v)).map(([, line]) => el("li", line)))
       b.append(ul)
     }
-    return b
-  }).reverse())
+    const box = el("div", undefined, "ver"), mark = el("button", undefined, "star")
+    mark.setAttribute("aria-label", "Favorite version " + v.name)
+    box.append(b, star(mark, v.favorite, () => setFavorite(v.name, !v.favorite)))
+    return [v.favorite, box]
+  }).reverse().sort(([a], [b]) => b - a).map(([, box]) => box))
   if (!list.length) $("versions").append(el("span", "No version for this runtime yet. Save these settings to make the first one.", "dim"))
   $("rename").disabled = !list.length
 }
