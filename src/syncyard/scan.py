@@ -1,7 +1,7 @@
-"""Finds the models in the model directory. Only ever reads."""
+"""Finds the models in the model folders. Only ever reads."""
 import os
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from fnmatch import fnmatch
 from pathlib import Path
 
@@ -45,6 +45,7 @@ class Scan:
     downloading: int
     unopened: int
     error: str | None
+    errors: dict[str, str] = field(default_factory=dict)  # by folder, for those that can't be read
 
 
 _headers: dict[tuple, dict | None] = {}
@@ -57,9 +58,9 @@ def _header(path: Path, stat: os.stat_result) -> dict:
     return _headers[key] or {}
 
 
-def _files(directory: Path) -> tuple[dict[Path, os.stat_result], int]:
-    """Every file, and how many weights have a name that isn't text, which nothing could save."""
-    found, seen, unnamed = {}, set(), 0
+def _files(directory: Path) -> tuple[dict[Path, os.stat_result], list[Path]]:
+    """Every file, and the weights with a name that isn't text, which nothing could save."""
+    found, seen, unnamed = {}, set(), []
     tops = [directory]
     for top in tops:  # links to folders are added at the end, so a folder is found at its own place if it has one here
         for folder, folders, files in os.walk(top):
@@ -78,7 +79,8 @@ def _files(directory: Path) -> tuple[dict[Path, os.stat_result], int]:
                     str(path).encode()
                     found[path] = os.stat(path)
                 except UnicodeEncodeError:
-                    unnamed += path.suffix in WEIGHTS
+                    if path.suffix in WEIGHTS:
+                        unnamed.append(path)
                 except OSError:
                     pass  # gone, or a link to nothing
     return found, unnamed
@@ -103,10 +105,40 @@ def _image_for(model: Path, models: list[Path], images: list[Path], settled: boo
 
 
 def scan(directory: Path, runtimes: dict, now: float) -> Scan:
+    return _scan(directory, runtimes, now)[0]
+
+
+def scan_all(directories: list[str], runtimes: dict, now: float) -> Scan:
+    """Scan folders as written in the setup file, giving full paths. A file counts once, where it is found first."""
+    models, errors, images = [], {}, {}
+    listed, downloading, unopened = set(), set(), set()
+    for written in directories:
+        found, arriving, unused = _scan(Path(written).expanduser(), runtimes, now)
+        if found.error:
+            errors[written] = found.error
+        downloading.update(map(os.path.realpath, arriving))
+        unopened.update(map(os.path.realpath, unused))
+        top = written.rstrip("/")
+        for model in found.models:
+            file = f"{top}/{model.file}"
+            real = os.path.realpath(os.path.expanduser(file))
+            if real in listed:
+                continue
+            listed.add(real)
+            companions = {}
+            for key, inside in model.companions.items():
+                image = f"{top}/{inside}"
+                companions[key] = images.setdefault(os.path.realpath(os.path.expanduser(image)), image)
+            models.append(replace(model, file=file, companions=companions))
+    return Scan(models, len(downloading), len(unopened), None, errors)
+
+
+def _scan(directory: Path, runtimes: dict, now: float) -> tuple[Scan, set[Path], list[Path]]:
+    """One folder's scan, with the files that are downloading and those nothing opens."""
     try:
         os.listdir(directory)
     except OSError as e:
-        return Scan([], 0, 0, f"The model directory can't be read: {e.strerror}")
+        return Scan([], 0, 0, f"The model directory can't be read: {e.strerror}"), set(), []
     files, unnamed = _files(directory)
     downloading = {p for p, s in files.items() if p.suffix in UNFINISHED or 0 <= now - s.st_mtime < SETTLED}
     downloading = {p for p in downloading if p.suffix in UNFINISHED + WEIGHTS or openers(p, runtimes)}
@@ -155,7 +187,8 @@ def scan(directory: Path, runtimes: dict, now: float) -> Scan:
 
     unopened = [p for p in files if p.suffix in WEIGHTS and p not in used and p not in downloading
                 and not (PART.search(p.stem) and any(p.parent == d.parent for d in downloading))]
-    return Scan(models, len(downloading), len(unopened) + unnamed, None)
+    unopened += unnamed
+    return Scan(models, len(downloading), len(unopened), None), downloading, unopened
 
 
 def openers(path: Path, runtimes: dict) -> list[str]:

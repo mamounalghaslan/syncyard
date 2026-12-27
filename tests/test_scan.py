@@ -7,11 +7,12 @@ from pathlib import Path
 import pytest
 
 from syncyard.config import check
-from syncyard.scan import Found, Scan, Thinking, adopt, scan, thinking
+from syncyard.scan import Found, Scan, Thinking, adopt, scan, scan_all, thinking
 
 NOW = time.time()
 MODEL = {"general.type": "model", "general.architecture": "q", "q.context_length": 8192,
          "tokenizer.ggml.tokens": ["a", "b"], "tokenizer.chat_template": "{{ enable_thinking }}"}
+RUNTIMES = {"r": {"opens": ["*.gguf"], "command": ["r", "{file}"]}}
 
 
 def old(path: Path) -> None:
@@ -243,3 +244,62 @@ def test_a_link_to_a_folder_inside_adds_nothing_twice(models):
 def test_other_ways_to_name_the_levels(models, template, how):
     gguf(models / "m.gguf", **MODEL | {"tokenizer.chat_template": template})
     assert thinking(models / "m.gguf") == how
+
+
+def test_several_folders(tmp_path):
+    a, b = tmp_path / "a", tmp_path / "b b é"
+    gguf(a / "one.gguf", **MODEL)
+    gguf(b / "sub" / "two.gguf", **MODEL)
+    gguf(b / "sub" / "mmproj-two.gguf", **{"general.type": "mmproj"})
+    s = scan_all([str(a), f"{b}/"], RUNTIMES, NOW)
+    assert [m.file for m in s.models] == [f"{a}/one.gguf", f"{b}/sub/two.gguf"] and s.errors == {}
+    assert s.models[1].companions == {"mmproj": f"{b}/sub/mmproj-two.gguf"}
+
+
+def test_a_folder_that_is_not_there_costs_only_itself(tmp_path):
+    gguf(tmp_path / "a" / "one.gguf", **MODEL)
+    gone = str(tmp_path / "gone")
+    s = scan_all([gone, str(tmp_path / "a")], RUNTIMES, NOW)
+    assert len(s.models) == 1 and list(s.errors) == [gone] and "can't be read" in s.errors[gone]
+
+
+def test_a_file_reached_twice_is_one_model(tmp_path):
+    a = tmp_path / "a"
+    gguf(a / "in" / "one.gguf", **MODEL)
+    (tmp_path / "b").mkdir()
+    (tmp_path / "b" / "link").symlink_to(a / "in")
+    s = scan_all([str(a), str(a / "in"), str(tmp_path / "b")], RUNTIMES, NOW)
+    assert [m.file for m in s.models] == [f"{a}/in/one.gguf"]
+
+
+def test_home_stays_as_written(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    gguf(tmp_path / "m" / "one.gguf", **MODEL)
+    assert [m.file for m in scan_all(["~/m"], RUNTIMES, NOW).models] == ["~/m/one.gguf"]
+
+
+def test_counts_are_added(tmp_path):
+    for folder in (tmp_path / "a", tmp_path / "b"):
+        gguf(folder / "speech.gguf", **{"general.architecture": "asr"})
+        (folder / "next.gguf.part").touch()
+    s = scan_all([str(tmp_path / "a"), str(tmp_path / "b")], RUNTIMES, NOW)
+    assert (s.unopened, s.downloading) == (2, 2)
+
+
+def test_a_file_reached_twice_is_counted_once(tmp_path):
+    a = tmp_path / "a"
+    gguf(a / "in" / "speech.gguf", **{"general.architecture": "asr"})
+    (a / "in" / "next.gguf.part").touch()
+    gguf(Path(os.fsdecode(os.fsencode(a / "in") + b"/caf\xe9.gguf")), **MODEL)
+    s = scan_all([str(a), str(a / "in")], RUNTIMES, NOW)
+    assert (s.unopened, s.downloading) == (2, 1)
+
+
+def test_an_image_file_reached_twice_stays_at_its_first_place(tmp_path):
+    a, b = tmp_path / "a", tmp_path / "b"
+    gguf(a / "one.gguf", **MODEL)
+    gguf(a / "mmproj-F16.gguf", **{"general.type": "mmproj"})
+    gguf(b / "two.gguf", **MODEL)
+    (b / "mmproj-F16.gguf").symlink_to(a / "mmproj-F16.gguf")
+    s = scan_all([str(a), str(b)], RUNTIMES, NOW)
+    assert [m.companions for m in s.models] == [{"mmproj": f"{a}/mmproj-F16.gguf"}] * 2
