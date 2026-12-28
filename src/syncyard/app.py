@@ -301,7 +301,8 @@ class App:
         runtimes = {name: r | {"program": self._lead_text(r["command"]), "programFound": bool(find_program(home(r["command"][0]))),
                                "versionText": self._version_text(r)} for name, r in data["runtimes"].items()}
         return {"configFile": str(self.store.path),
-                "modelDirectories": [{"path": path, "error": self._scan.errors.get(path, "")} for path in data["modelDirectories"]],
+                "modelDirectories": [{"path": path, "error": self._scan.errors.get(path, ""),
+                                      "drive": asdict(drive) if (drive := self._scan.drives.get(path)) else None} for path in data["modelDirectories"]],
                 "unopened": self._scan.unopened, "downloading": self._scan.downloading, "runtimes": runtimes, "models": models,
                 "others": [asdict(other) for other in self._scan.others], "harnesses": {"pi": pi}}
 

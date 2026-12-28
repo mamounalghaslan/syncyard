@@ -142,6 +142,7 @@ dialog::backdrop { background: #000a; }
 dialog form { display: flex; flex-direction: column; gap: 14px; }
 dialog p { white-space: pre-line; color: var(--dim); } dialog p:empty { display: none; }
 #folders { width: min(640px, 92vw); } .field { display: flex; flex-direction: column; gap: 6px; color: var(--dim); } .field input { color: var(--text); }
+.read { display: flex; align-items: center; gap: 10px; font-size: 12px; }
 #fo-list { display: flex; flex-direction: column; gap: 8px; } #fo-list:empty { display: none; }
 .folder { display: flex; align-items: center; gap: 8px; background: var(--bg); border: 1px solid var(--line); border-radius: 4px; padding: 8px 12px; }
 .folder > div { flex: 1; min-width: 0; overflow-wrap: anywhere; } .folder button { flex: none; padding: 3px 10px; font-size: 12px; }

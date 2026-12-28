@@ -5,7 +5,7 @@ from dataclasses import dataclass, field, replace
 from fnmatch import fnmatch
 from pathlib import Path
 
-from . import gguf
+from . import drives, gguf
 from .command import errors, home
 
 WEIGHTS = (".gguf", ".safetensors", ".onnx", ".pt", ".pth", ".ckpt", ".bin")
@@ -56,6 +56,7 @@ class Scan:
     unopened: int
     errors: dict[str, str] = field(default_factory=dict)  # by folder, for those that can't be read
     others: list[Other] = field(default_factory=list)
+    drives: dict[str, drives.Drive] = field(default_factory=dict)  # by folder, for those on another drive than the PC's own
 
 
 _headers: dict[tuple, dict | None] = {}
@@ -151,13 +152,17 @@ def scan(directory: Path, runtimes: dict, now: float) -> Scan:
 
 def scan_all(directories: list[str], runtimes: dict, now: float) -> Scan:
     """Scan folders as written in the setup file, giving full paths. A file counts once, where it is found first."""
-    models, errors, images = [], {}, {}
+    models, errors, images, on = [], {}, {}, {}
     listed, downloading, unopened, places = set(), set(), {}, []
     for written in directories:
         root = Path(home(written))
         found, arriving, unused, files = _scan(root, runtimes, now)
         for problem in found.errors.values():
             errors[written] = problem
+        if drive := drives.look(str(root)):  # only now, because looking into a folder can mount its drive
+            on[written] = drive
+            if not drive.mounted and not files:
+                errors[written] = f"Its drive isn't mounted: {drive.point}"
         downloading.update(map(os.path.realpath, arriving))
         top = written.rstrip("/")
         for path in unused:
@@ -174,7 +179,7 @@ def scan_all(directories: list[str], runtimes: dict, now: float) -> Scan:
                 companions[key] = images.setdefault(real(image), image)
             models.append(replace(model, file=file, companions=companions))
     others = _others(unopened.values(), places, {real(written) for written in directories})
-    return Scan(models, len(downloading), len(unopened), errors, others)
+    return Scan(models, len(downloading), len(unopened), errors, others, on)
 
 
 def _others(unopened, models: list[Path], listed: set[str]) -> list[Other]:

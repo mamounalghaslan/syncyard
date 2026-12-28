@@ -134,7 +134,7 @@ An example, from the test setup with a stand-in runtime called `fake`:
 | Field | Meaning |
 |---|---|
 | `configFile` | The setup file, as `--config` gave it, so it can be relative. Without `--config` it is the usual place, as a full path. |
-| `modelDirectories` | The listed folders, each with `path` and `error`. `error` is `""`, or says why the folder couldn't be read at the last look. |
+| `modelDirectories` | The listed folders, each with `path`, `error` and `drive`. `error` is `""`, or says why the folder couldn't be read at the last look, or that its drive isn't mounted. `drive` is `null` for a folder on the PC's own disk, or else has `point` (where the drive is mounted, or should be) and `mounted`. |
 | `unopened` | How many weight files no runtime opens. |
 | `downloading` | How many files were still arriving at the last look. |
 | `others` | What no runtime opens, for looking only. See below. |
@@ -194,7 +194,8 @@ An example, from the test setup. It has one extra weight file, in `/models/extra
   "modelDirectories": [
     {
       "path": "/models",
-      "error": ""
+      "error": "",
+      "drive": null
     }
   ],
   "unopened": 1,
@@ -381,6 +382,8 @@ Refused while another model is loading; when the file is missing, or a listed fo
 ## `/api/rescan`
 
 `POST`, no fields. Look at the model folders again. New models get an entry in the setup file, and known ones an image file that arrived later.
+
+It also looks at whether each folder's drive is mounted. A drive that isn't is known from `/etc/fstab`, or from a path like `/run/media/you/drive`. Then an empty folder counts as one that can't be read, so its models are `away` and not just missing. Syncyard never mounts a drive itself.
 
 While a listed folder can't be read, Syncyard can't tell where links through it lead. So a new file gets no entry yet if it has the same file name as a model that is `away`. The first look after the folder is back settles it.
 

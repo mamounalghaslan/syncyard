@@ -13,6 +13,7 @@ import pytest
 from conftest import FAKE_SERVER, free_port, put, wait
 from fake_hub import FakeHub
 from playwright.sync_api import Error, expect, sync_playwright
+from syncyard import drives
 from test_ratings import downloaded
 from test_ratings import page as hub_page
 from test_theme import NIGHT
@@ -1232,6 +1233,41 @@ def test_notices_about_folders_hide_nothing(page, web, tmp_path):
     button(page, "About", "#tabs").click()
     button(page, "Folders", "#notice").click()
     expect(page.locator("#fo-list > *")).to_have_count(2)
+
+
+def test_refresh_the_folders(page, web, tmp_path):
+    drive = tmp_path / "drive"
+    drive.mkdir()
+    drives.EXPECTED.write_text(f"UUID=1 {drive} ext4 nofail 0 2\n")
+    change(web, lambda d: d["modelDirectories"].append(str(drive)))
+    expect(page.locator("#found")).to_have_text("2 models in 2 folders")
+    rows, done = folders(page), page.locator("#fo-read")
+    refresh = button(page, "Refresh", "#folders")
+    expect(done).to_be_empty()
+    page.locator("#fo-path").fill("/half/typed")
+    refresh.click()
+    expect(done).to_have_text(re.compile(r"^Read at \d\d:\d\d:\d\d$"))
+    expect(refresh).to_be_focused()
+    expect(rows.last.locator(".bad")).to_have_text(f"Its drive isn't mounted: {drive}")
+    expect(rows.first).to_contain_text("2 models")
+    expect(rows.first).not_to_contain_text("mounted")
+    settled(drive / "owl.fake")
+    drives.MOUNTS.write_text(f"1 0 8:1 / / rw - ext4 /dev/sda1 rw\n2 1 8:2 / {drive} rw - ext4 /dev/sdb1 rw\n")
+    refresh.click()
+    expect(rows.last).to_contain_text(f"1 model · mounted at {drive}")
+    expect(rows.last.locator(".bad")).to_have_count(0)
+    expect(page.locator("#fo-path")).to_have_value("/half/typed")
+    button(page, "Remove", "#fo-list").last.focus()
+    page.keyboard.press("Escape")
+    folders(page)
+    expect(done).to_be_empty()  # it was about the last time
+
+
+def test_refresh_the_folders_without_syncyard(page, web):
+    folders(page)
+    page.route("**/api/rescan", lambda route: route.abort())
+    button(page, "Refresh", "#folders").click()
+    expect(page.locator("#fo-read")).to_have_text("Syncyard isn't answering. Its service may have stopped.")
 
 
 def test_a_drive_that_comes_back_while_the_folders_are_open(page, web, tmp_path):

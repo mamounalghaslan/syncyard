@@ -9,6 +9,7 @@ function draw() {
   drawn = data
   const folders = data.modelDirectories
   $("fo-title").textContent = folders.length ? "Model folders" : "Where are your models?"
+  $("fo-refresh").hidden = !folders.length
   $("fo-list").replaceChildren(...folders.map(drawFolder))
   const more = []
   if (data.downloading) more.push(`${several(data.downloading, "file")} ${data.downloading === 1 ? "is" : "are"} still arriving.`)
@@ -16,10 +17,11 @@ function draw() {
   $("fo-more").textContent = more.join(" ")
 }
 
-function drawFolder({ path, error }) {
+function drawFolder({ path, error, drive }) {
   const row = el("div", undefined, "folder"), text = el("div")
   const titles = new Set(data.models.filter(m => m.folder === path).map(m => m.title))
-  text.append(el("div", path), el("div", error || several(titles.size, "model"), error ? "bad" : "dim"))
+  const where = drive ? ` · ${drive.mounted ? "" : "not "}mounted at ${drive.point}` : ""
+  text.append(el("div", path), el("div", error || several(titles.size, "model") + where, error ? "bad" : "dim"))
   const button = (label, go) => {
     const b = el("button", label)
     b.type = "button"
@@ -58,8 +60,24 @@ async function add() {
   return true
 }
 
+// The page also does this by itself now and then; this is for not waiting, so it says when it is done
+let reading = false
+$("fo-refresh").onclick = async () => {
+  if (reading) return
+  reading = true
+  $("fo-read").textContent = "Reading…"
+  let said
+  try {
+    await api("rescan", {})
+    said = "Read at " + new Date().toLocaleTimeString("en-GB")
+  } catch (e) { said = e.message }
+  await refresh()
+  $("fo-read").textContent = said
+  reading = false
+}
+
 document.addEventListener("folders", () => {
-  $("fo-path").value = $("fo-error").textContent = ""
+  $("fo-path").value = $("fo-error").textContent = $("fo-read").textContent = ""
   draw()
   if (!$("folders").open) $("folders").showModal()
   $("fo-path").focus()

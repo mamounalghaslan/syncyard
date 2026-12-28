@@ -33,7 +33,7 @@ Every model is a card. Click one to see its settings and saved versions beside t
 - Sort the cards by name, size or rating, and group them by family: the first folder below your model folder.
 - Open a model and press the star beside its name, or beside one of its versions, to keep it among your favorites.
 - The rating is the number of likes of the Hugging Face page a model was downloaded from. It is known only for models downloaded with Hugging Face's own tools, and changes only when you press **Refresh ratings**.
-- The button that says how many models and folders there are opens the list of folders.
+- The button that says how many models and folders there are opens the list of folders. It says which are on another drive and whether that is mounted, and **Refresh** reads them all again at once. Otherwise the page does that every 30 seconds.
 
 ## Install
 

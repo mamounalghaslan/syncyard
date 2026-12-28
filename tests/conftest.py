@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 
+from syncyard import drives
 from syncyard.app import App
 from syncyard.config import Store
 from syncyard.runner import Runner
@@ -34,6 +35,15 @@ def wait(condition, seconds: float = 10):
 
 def number(label: str, flag: str, low: float, high: float, **more) -> dict:
     return {"label": label, "group": "loading", "type": "number", "min": low, "max": high, "arguments": [flag, "{value}"], **more}
+
+
+@pytest.fixture(autouse=True)
+def no_drives(tmp_path_factory, monkeypatch):
+    """No test sees the drives of the PC it runs on."""
+    folder = tmp_path_factory.mktemp("drives")
+    for name in ("MOUNTS", "EXPECTED"):
+        (folder / name).touch()
+        monkeypatch.setattr(drives, name, folder / name)
 
 
 @pytest.fixture
