@@ -83,7 +83,7 @@ pre { margin: 0; padding: 12px; background: var(--panel); border: 1px solid var(
 .star:hover { color: var(--text); } .star[aria-pressed="true"], .fav { color: var(--accent); }
 .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(225px, 1fr)); gap: 10px; }
 .section { margin: 26px 0 10px; font-size: 15px; font-weight: 700; color: var(--text); }
-.section .dim { font-size: 13px; font-weight: 400; } .section:first-child { margin-top: 0; }
+.section .dim { font-size: 13px; font-weight: 400; } #cards > .section:first-child { margin-top: 0; }
 .top { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; }
 .top > :first-child { min-width: 0; }
 .card { position: relative; display: flex; flex-direction: column; gap: 4px; min-width: 0; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 11px 13px; }

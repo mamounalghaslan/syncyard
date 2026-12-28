@@ -697,6 +697,11 @@ def test_what_nothing_opens(page, web):
     expect(others).to_contain_text("No runtime opens these")
     expect(others.locator(".card")).to_have_text(re.compile("voices"))
     expect(others.locator("button")).to_have_count(0)
+    for families in (False, True):  # the heading keeps its distance from the cards above it
+        page.locator("#family").set_checked(families)
+        cards, heading = page.locator("#cards").bounding_box(), others.locator(".section").bounding_box()
+        assert heading["y"] - cards["y"] - cards["height"] >= 20
+        assert page.locator("#cards > :first-child").bounding_box()["y"] == cards["y"]
     page.locator("#search").fill("voi")
     expect(others.locator(".card")).to_have_count(1)
     page.locator("#search").fill("a")
