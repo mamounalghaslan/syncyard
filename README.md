@@ -2,7 +2,7 @@
 
 Syncyard connects the models on your disk, the runtimes that run them, and the harnesses that use them. Set a model up once, and all three stay in agreement.
 
-![The Models page: a list of models, the settings of one, and its saved versions](docs/screenshot.png)
+![The Models page: every model as a card, and beside them the settings and saved versions of the one that runs](docs/screenshot.png)
 
 ## Why
 
