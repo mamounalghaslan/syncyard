@@ -7,6 +7,7 @@ from pathlib import Path
 
 from . import drives, gguf
 from .command import errors, home
+from .drives import Drive
 
 WEIGHTS = (".gguf", ".safetensors", ".onnx", ".pt", ".pth", ".ckpt", ".bin")
 UNFINISHED = (".incomplete", ".part", ".crdownload")
@@ -56,7 +57,7 @@ class Scan:
     unopened: int
     errors: dict[str, str] = field(default_factory=dict)  # by folder, for those that can't be read
     others: list[Other] = field(default_factory=list)
-    drives: dict[str, drives.Drive] = field(default_factory=dict)  # by folder, for those on another drive than the PC's own
+    drives: dict[str, Drive] = field(default_factory=dict)  # by folder, for those on another drive than the PC's own
 
 
 _headers: dict[tuple, dict | None] = {}
