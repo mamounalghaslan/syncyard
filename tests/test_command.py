@@ -1,6 +1,9 @@
+from pathlib import Path
+
 import pytest
 
 from syncyard.command import CommandError, build, errors, shipped
+from syncyard.scan import openers, starting_settings
 
 
 def test_settings_become_arguments(config):
@@ -70,10 +73,17 @@ def test_digest_changes_with_settings(config):
 
 
 def test_shipped_descriptions_build():
-    assert list(shipped()) == ["llama.cpp", "basalt"]
+    assert list(shipped()) == ["llama.cpp", "basalt", "qwentts.cpp"]
     for name, r in shipped().items():
         cfg = {"modelDirectories": ["/m"], "runtimes": {name: r},
                "models": {"x": {"file": "/m/x", "companions": {"mmproj": "/m/p"}, "versions": []}}}
         settings = {k: s["default"] for k, s in r["settings"].items() if "default" in s}
         assert errors(cfg, "x", name, settings, []) == {}
-        assert "32768" in build(cfg, "x", name, settings, []).argv
+        assert ("32768" in build(cfg, "x", name, settings, []).argv) == ("context" in r["settings"])
+
+
+def test_the_shipped_speech_runtime_finds_its_tokenizer_beside_the_model():
+    cfg = {"runtimes": shipped(), "models": {"x": {"file": "/m/v/qwen-talker-a.gguf", "versions": []}}}
+    argv = build(cfg, "x", "qwentts.cpp", starting_settings(cfg["runtimes"]["qwentts.cpp"], None), []).argv
+    assert argv[argv.index("--codec") + 1] == "/m/v/qwen-tokenizer-12hz-Q8_0.gguf"
+    assert openers(Path("qwen-talker-a.gguf"), cfg["runtimes"]) == ["qwentts.cpp"]

@@ -67,7 +67,11 @@ To let an agent manage your models, point it at the file and at [its schema](src
 
 ## Runtimes
 
-Descriptions for [llama.cpp](https://github.com/ggml-org/llama.cpp) and Basalt are included. Those are the only two that have been tested. They start `llama-server` and `basalt-inference serve`. If your programs have other names, change **Program** on the Runtimes page. The names Syncyard looks for on other ports are the `programs` list in the runtime's description in the setup file, which that change does not update.
+Descriptions for [llama.cpp](https://github.com/ggml-org/llama.cpp), Basalt and, for speech, [qwentts.cpp](https://github.com/ServeurpersoCom/qwentts.cpp) are included. Those are the only three that have been tested. They start `llama-server`, `basalt-inference serve` and `tts-server`. If your programs have other names, change **Program** on the Runtimes page. The names Syncyard looks for on other ports are the `programs` list in the runtime's description in the setup file, which that change does not update.
+
+qwentts.cpp runs Qwen3-TTS. Keep its `qwen-talker-*.gguf` models and the `qwen-tokenizer-12hz-*.gguf` file in one folder. The server answers on `/v1/audio/speech`.
+
+A new setup gets all three. To add one to an older setup, copy its description from [the included ones](src/syncyard/runtimes) to `runtimes` in the setup file, under the file's name without `.json`.
 
 Any other runtime can be described without changing code, if it starts with one command, loads one model, stays in the foreground and offers an OpenAI-style API. Press **Add runtime**, or add it to the file under `runtimes`:
 
@@ -75,7 +79,7 @@ Any other runtime can be described without changing code, if it starts with one 
 "my-server": {
   "command": ["my-server", "--model", "{file}", "--name", "{name}", "--port", "{port}"],
   "environment": {},
-  "port": 9933,
+  "port": 9934,
   "opens": ["*.gguf"],
   "ready": "/health",
   "page": "/",
@@ -98,6 +102,8 @@ Any other runtime can be described without changing code, if it starts with one 
 ```
 
 - `command` can use `{file}`, `{folder}` (the file's folder), `{name}` and `{port}`.
+- `opens` lists file names. A pattern that says more than the ending, such as `"voice-*.gguf"`, keeps those files from runtimes that list only `*.gguf`. It also lets in GGUF files without a chat template, such as speech models, which are otherwise left out.
+- A command with `{folder}` and no `{file}` opens the whole folder as one model.
 - `ready` must answer 200 only once the model is loaded.
 - Each setting becomes a field on the Models page. Left empty, it adds nothing to the command.
 - `context` and `images` have a fixed meaning, because harnesses need to know them.

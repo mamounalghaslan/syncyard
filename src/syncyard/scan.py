@@ -14,6 +14,7 @@ UNFINISHED = (".incomplete", ".part", ".crdownload")
 SETTLED = 10  # seconds without a change before a file counts as complete
 STARTING = "Starting settings"  # the version a new model gets
 PART = re.compile(r"-(\d{5})-of-(\d{5})$")
+ENDING = re.compile(r"\*(\.[\w*]+)*")  # a pattern that says only how a file's name ends, such as *.gguf
 EFFORT_NAMES = ("none", "off", "minimal", "low", "medium", "high", "xhigh", "max")
 _NAME = f"[\"']({'|'.join(EFFORT_NAMES)})[\"']"
 # How a chat template names the efforts it takes: all of them in `effort not in ('high', 'low')`, or else here and there
@@ -249,9 +250,10 @@ def _scan(directory: Path, runtimes: dict, now: float) -> tuple[Scan, set[Path],
                 downloading.add(path)
                 continue
         about = facts.get(path, {})
-        if path.suffix == ".gguf" and not (_kind(about) == "model" and "tokenizer.chat_template" in about):
+        chat = _kind(about) == "model" and "tokenizer.chat_template" in about
+        if path.suffix == ".gguf" and not (chat or about and _named_by(path, runtimes)):
             continue
-        if any("{folder}" in item for r in runs_on for item in runtimes[r]["command"]):
+        if any(_opens_folder(runtimes[r]["command"]) for r in runs_on):
             parts = [p for p in files if path.parent in p.parents]
         used.update(parts)
         template = about.get("tokenizer.chat_template")
@@ -263,7 +265,7 @@ def _scan(directory: Path, runtimes: dict, now: float) -> tuple[Scan, set[Path],
             file=str(path.relative_to(directory)), size=sum(files[p].st_size for p in parts),
             title=stem.replace("-", " "), name=re.sub(r"[^\w.]+", "-", stem.lower()).strip("-") or "model",
             runtimes=runs_on, companions={},
-            thinking=template is None or "enable_thinking" in template or "reasoning_effort" in template,
+            thinking=path.suffix != ".gguf" if template is None else "enable_thinking" in template or "reasoning_effort" in template,
             context=about.get(f"{about.get('general.architecture')}.context_length")))
 
     for model, path in zip(models, places):
@@ -281,8 +283,21 @@ def _scan(directory: Path, runtimes: dict, now: float) -> tuple[Scan, set[Path],
     return Scan(models, len(downloading), len(unopened)), downloading, unopened, files
 
 
+def _opens_folder(command: list[str]) -> bool:
+    """Whether a runtime is given the whole folder, and not one file that needs others beside it."""
+    return any("{folder}" in item for item in command) and not any("{file}" in item for item in command)
+
+
+def _named_by(path: Path, runtimes: dict) -> list[str]:
+    """The runtimes with a pattern for this very kind of name, not only for its ending."""
+    return [name for name, r in runtimes.items()
+            if any(fnmatch(path.name, pattern) and not ENDING.fullmatch(pattern) for pattern in r["opens"])]
+
+
 def openers(path: Path, runtimes: dict) -> list[str]:
-    return [name for name, r in runtimes.items() if any(fnmatch(path.name, pattern) for pattern in r["opens"])]
+    """The runtimes that open a file. Those that know it by more than its ending come instead of the others."""
+    return _named_by(path, runtimes) or [
+        name for name, r in runtimes.items() if any(fnmatch(path.name, pattern) for pattern in r["opens"])]
 
 
 def starting_settings(runtime: dict, context: int | None) -> dict:

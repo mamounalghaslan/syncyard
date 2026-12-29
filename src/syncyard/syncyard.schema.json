@@ -79,7 +79,7 @@
             "items": {
               "type": "string"
             },
-            "description": "Patterns of the files it can open, such as \"*.gguf\". A runtime that opens a folder lists \"config.json\" and uses {folder}.",
+            "description": "Patterns of the files it can open, such as \"*.gguf\". One that says more than the ending, such as \"voice-*.gguf\", keeps those files from runtimes that list only the ending, and lets in GGUF files without a chat template. A runtime that opens a folder lists \"config.json\" and uses {folder}.",
             "minItems": 1
           },
           "ready": {

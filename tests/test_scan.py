@@ -399,3 +399,32 @@ def test_sizing_walks_the_files_once_however_many_items(tmp_path, monkeypatch):
         weights(tmp_path / "m" / name / "w.pt", 1)
     s = scan_all([str(tmp_path / "m")], RUNTIMES, NOW)
     assert len(s.others) == 5 and len(walks) == 1
+
+
+SPEECH = {"r": RUNTIMES["r"], "tts": {"opens": ["talker-*.gguf"], "command": ["tts", "{file}", "--codec", "{folder}/codec.gguf"]}}
+
+
+def test_a_runtime_that_names_a_file_opens_it_without_a_chat_template(models):
+    gguf(models / "talker-a.gguf", **{"general.architecture": "speech"})
+    gguf(models / "codec.gguf", **{"general.architecture": "codec"})
+    s = scan(models, SPEECH, NOW)
+    assert [(m.file, m.runtimes, m.thinking) for m in s.models] == [("talker-a.gguf", ["tts"], False)]
+    assert s.unopened == 1
+
+
+def test_a_named_file_that_is_cut_short_is_no_model(models):
+    weights(models / "talker-a.gguf", 3)
+    assert names(scan(models, SPEECH, NOW)) == []
+
+
+def test_a_named_file_is_not_offered_to_a_runtime_that_only_knows_the_ending():
+    assert scanner.openers(Path("talker-a.gguf"), SPEECH) == ["tts"]
+    assert scanner.openers(Path("chat.gguf"), SPEECH) == ["r"]
+
+
+def test_a_file_runtime_that_also_uses_the_folder_leaves_the_other_models_in_it(models):
+    for name, size in (("talker-a.gguf", 1), ("talker-b.gguf", 2)):
+        gguf(models / "voices" / name, **{"general.architecture": "speech", "size": "x" * size})
+    s = scan(models, SPEECH, NOW)
+    assert names(s) == ["voices/talker-a.gguf", "voices/talker-b.gguf"]
+    assert [m.size for m in s.models] == [(models / m.file).stat().st_size for m in s.models]

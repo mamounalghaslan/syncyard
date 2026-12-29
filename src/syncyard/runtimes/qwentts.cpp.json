@@ -1,0 +1,76 @@
+{
+  "command": [
+    "tts-server",
+    "--model",
+    "{file}",
+    "--alias",
+    "{name}",
+    "--host",
+    "127.0.0.1",
+    "--port",
+    "{port}"
+  ],
+  "versionCommand": [
+    "tts-server",
+    "--version"
+  ],
+  "programs": [
+    "tts-server"
+  ],
+  "environment": {},
+  "port": 9933,
+  "opens": [
+    "qwen-talker-*.gguf"
+  ],
+  "ready": "/health",
+  "page": "/v1/audio/voices",
+  "settings": {
+    "tokenizer": {
+      "label": "Speech tokenizer",
+      "group": "loading",
+      "type": "choice",
+      "default": "Q8_0",
+      "choices": {
+        "Q8_0": [
+          "--codec",
+          "{folder}/qwen-tokenizer-12hz-Q8_0.gguf"
+        ],
+        "BF16": [
+          "--codec",
+          "{folder}/qwen-tokenizer-12hz-BF16.gguf"
+        ],
+        "Q4_K_M": [
+          "--codec",
+          "{folder}/qwen-tokenizer-12hz-Q4_K_M.gguf"
+        ],
+        "F32": [
+          "--codec",
+          "{folder}/qwen-tokenizer-12hz-F32.gguf"
+        ]
+      }
+    },
+    "language": {
+      "label": "Language",
+      "group": "answers",
+      "type": "choice",
+      "default": "auto",
+      "choices": [
+        "auto",
+        "English",
+        "Chinese",
+        "Japanese",
+        "Korean",
+        "German",
+        "French",
+        "Russian",
+        "Portuguese",
+        "Spanish",
+        "Italian"
+      ],
+      "arguments": [
+        "--lang",
+        "{value}"
+      ]
+    }
+  }
+}
