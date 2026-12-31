@@ -8,6 +8,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from .command import errors, finite, home, shipped
+from .kinds import TYPES
 from .files import backup, write_atomic
 
 OWN_PORT = 9930
@@ -177,6 +178,8 @@ def _model_problems(at: str, data: dict, name: str, model: object) -> Iterator[s
     for flag in ("thinking", "hidden", "favorite"):
         if not isinstance(model.get(flag, False), bool):
             yield f"{at}.{flag}: Must be true or false"
+    if "type" in model and not (isinstance(model["type"], str) and model["type"] in TYPES):
+        yield f"{at}.type: Must be one of: {', '.join(TYPES)}"
     companions = model.get("companions", {})
     if not isinstance(companions, dict) or not all(isinstance(v, str) for v in companions.values()):
         yield f"{at}.companions: Must be an object with file paths"

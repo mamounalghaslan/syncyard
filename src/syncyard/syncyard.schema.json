@@ -209,6 +209,10 @@
             "type": "boolean",
             "description": "Whether the model can think. Harnesses are told this when the model is added."
           },
+          "type": {
+            "enum": ["llm", "vlm", "asr", "clip", "ocr", "tts", "embedding", "image"],
+            "description": "What type of model it is, for the filters of the page: chat, chat with images, speech to text, image and text matching, reading documents, text to speech, embeddings or image generation. Leave it out to let Syncyard tell from the model's name, the README beside it and its image file."
+          },
           "hidden": {
             "type": "boolean",
             "description": "True to leave the model out of the page."

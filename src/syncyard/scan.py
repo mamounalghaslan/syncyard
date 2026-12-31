@@ -1,11 +1,12 @@
 """Finds the models in the model folders. Only ever reads."""
 import os
 import re
+from collections import Counter
 from dataclasses import dataclass, field, replace
 from fnmatch import fnmatch
 from pathlib import Path
 
-from . import drives, gguf
+from . import drives, gguf, kinds
 from .command import errors, home
 from .drives import Drive
 
@@ -40,6 +41,8 @@ class Found:
     companions: dict[str, str]
     thinking: bool
     context: int | None
+    type: str = "llm"  # one of kinds.TYPES
+    tools: bool = False  # it can call tools
 
 
 @dataclass
@@ -49,6 +52,8 @@ class Other:
     title: str
     size: int
     files: int
+    type: str = ""  # one of kinds.TYPES, or nothing when neither a name nor a README says
+    root: str = ""  # the listed folder it is under, as written
 
 
 @dataclass
@@ -69,6 +74,33 @@ def _header(path: Path, stat: os.stat_result) -> dict:
     if key not in _headers:
         _headers[key] = gguf.header(path)
     return _headers[key] or {}
+
+
+_readmes: dict[tuple, str] = {}
+
+
+def _readme(path: Path, stat: os.stat_result) -> str:
+    """The type a README gives. Only its start is read."""
+    key = (str(path), stat.st_size, stat.st_mtime_ns)
+    if key not in _readmes:
+        try:
+            with path.open("rb") as f:
+                start = f.read(8192)
+            _readmes[key] = kinds.tagged(start.decode("utf-8", "replace"), cut=len(start) == 8192)
+        except OSError:
+            return ""  # and not kept: it may be readable the next time
+    return _readmes[key]
+
+
+def _told(path: Path, directory: Path, files: dict[Path, os.stat_result]) -> str:
+    """The type the nearest README gives a file: beside it or above it, but below the model folder, where one is about everything."""
+    for folder in path.parents:
+        if directory not in folder.parents:
+            break
+        readme = folder / "README.md"
+        if readme in files and (kind := _readme(readme, files[readme])):
+            return kind
+    return ""
 
 
 def _files(directory: Path) -> tuple[dict[Path, os.stat_result], list[Path]]:
@@ -168,7 +200,7 @@ def scan_all(directories: list[str], runtimes: dict, now: float) -> Scan:
         downloading.update(map(os.path.realpath, arriving))
         top = written.rstrip("/")
         for path in unused:
-            unopened.setdefault(os.path.realpath(path), (path, root, top, files))
+            unopened.setdefault(os.path.realpath(path), (path, root, top, files, written))
         for model in found.models:
             places.append(root / model.file)
             file = f"{top}/{model.file}"
@@ -180,24 +212,24 @@ def scan_all(directories: list[str], runtimes: dict, now: float) -> Scan:
                 image = f"{top}/{inside}"
                 companions[key] = images.setdefault(real(image), image)
             models.append(replace(model, file=file, companions=companions))
-    others = _others(unopened.values(), places, {real(written) for written in directories})
+    others = _others(unopened.values(), places, {real(written) for written in directories}, directories)
     return Scan(models, len(downloading), len(unopened), errors, others, on)
 
 
-def _others(unopened, models: list[Path], listed: set[str]) -> list[Other]:
+def _others(unopened, models: list[Path], listed: set[str], directories: list[str]) -> list[Other]:
     """The files nothing opens, as one item for each topmost folder that holds no runnable model."""
     own = {model.parent for model in models if os.path.realpath(model.parent) not in listed}
     holding = {folder for model in models for folder in model.parents}
     items: dict[Path, tuple] = {}
-    for path, root, top, files in unopened:
+    for path, root, top, files, written in unopened:
         if own.intersection(path.parents):
             continue
         below = reversed(path.relative_to(root).parents[:-1])  # the folders on the way down to it
         item = next((root / folder for folder in below if root / folder not in holding), path)
-        items.setdefault(item, (root, top, files, []))[3].append(path)
+        items.setdefault(item, (root, top, files, [], written))[3].append(path)
     sizes = _sizes(items)
     others = []
-    for item, (root, top, files, unused) in items.items():
+    for item, (root, top, files, unused, written) in items.items():
         folder = f"{top}/{item.relative_to(root)}"
         try:
             folder.encode()
@@ -207,14 +239,16 @@ def _others(unopened, models: list[Path], listed: set[str]) -> list[Other]:
             if path not in files and os.path.exists(path):  # one whose name isn't text
                 sizes[item][os.path.realpath(path)] = os.path.getsize(path)
         title = item.stem if item == unused[0] else item.name
-        others.append(Other(folder, title, sum(sizes[item].values()), len(unused)))
+        told = Counter(kind for path in unused if (kind := _told(path, root, files)))
+        kind = kinds.named(" ".join(str(path.relative_to(root)) for path in unused)) or next(iter(told.most_common(1)), ("",))[0]
+        others.append(Other(folder, title, sum(sizes[item].values()), len(unused), kind, holder(folder, directories) or written))
     return sorted(others, key=lambda other: other.title.casefold())
 
 
 def _sizes(items: dict[Path, tuple]) -> dict[Path, dict[str, int]]:
     """Each item's files by real path, from one pass over the files of each listed folder."""
     sizes: dict[Path, dict[str, int]] = {item: {} for item in items}
-    for files in {id(files): files for _, _, files, _ in items.values()}.values():
+    for files in {id(item[2]): item[2] for item in items.values()}.values():
         for path, stat in files.items():
             inside = [p for p in (path, *path.parents) if p in items and items[p][2] is files]
             if inside:
@@ -266,7 +300,8 @@ def _scan(directory: Path, runtimes: dict, now: float) -> tuple[Scan, set[Path],
             title=stem.replace("-", " "), name=re.sub(r"[^\w.]+", "-", stem.lower()).strip("-") or "model",
             runtimes=runs_on, companions={},
             thinking=path.suffix != ".gguf" if template is None else "enable_thinking" in template or "reasoning_effort" in template,
-            context=about.get(f"{about.get('general.architecture')}.context_length")))
+            context=about.get(f"{about.get('general.architecture')}.context_length"),
+            tools=template is not None and "tools" in template))
 
     for model, path in zip(models, places):
         for folder in [path.parent] + [path.parent.parent] * (path.parent != directory):
@@ -276,6 +311,12 @@ def _scan(directory: Path, runtimes: dict, now: float) -> tuple[Scan, set[Path],
             if image:
                 model.companions["mmproj"] = str(image.relative_to(directory))
                 break
+        image = model.companions.get("mmproj")
+        model.type = kinds.named(model.file) or _told(path, directory, files) or "llm"
+        if model.type == "llm" and image:  # many a README calls a model that sees or hears "text generation"
+            model.type = kinds.built(facts.get(directory / image, {}))
+        if path.suffix != ".gguf":  # it has no template to say it doesn't
+            model.tools = True
 
     unopened = [p for p in files if p.suffix in WEIGHTS and p not in used and p not in downloading
                 and not (PART.search(p.stem) and any(p.parent == d.parent for d in downloading))]

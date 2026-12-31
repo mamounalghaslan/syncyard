@@ -12,7 +12,7 @@ import pytest
 from conftest import FAKE_SERVER, NO_HUB, free_port, put, wait
 from fake_hub import FakeHub
 from test_ratings import REV, downloaded, page
-from test_scan import gguf, old
+from test_scan import MODEL, gguf, old
 
 from syncyard.app import App, Refused
 from syncyard.config import Broken, Store
@@ -1285,7 +1285,87 @@ def test_overview_lists_folders_nothing_opens(app):
     (folder / "speech" / "s.onnx").write_bytes(b"1234")
     os.utime(folder / "speech" / "s.onnx", (0, 0))
     app.rescan()
-    assert app.overview()["others"] == [{"folder": f"{folder}/speech", "title": "speech", "size": 4, "files": 1}]
+    assert app.overview()["others"] == [{"folder": f"{folder}/speech", "title": "speech", "size": 4, "files": 1, "type": "", "root": str(folder)}]
+    (folder / "speech" / "s.onnx").rename(folder / "speech" / "kokoro.onnx")
+    app.rescan()
+    assert [o["type"] for o in app.overview()["others"]] == ["tts"]
+
+
+def test_overview_says_what_type_a_model_is(app):
+    assert [(m["type"], m["context"], m["tools"]) for m in app.overview()["models"]] == [("llm", None, False)] * 2  # not looked at yet
+    for name in ("a.fake", "b.fake"):
+        os.utime(Path(app.store.data["modelDirectories"][0]) / name, (1, 1))  # long since arrived
+    app.rescan()
+    assert [(m["type"], m["context"], m["tools"]) for m in app.overview()["models"]] == [("llm", None, True)] * 2
+
+
+def test_only_a_model_that_chats_calls_tools(app):
+    folder = Path(app.store.data["modelDirectories"][0])
+    edit(app, lambda d: d["runtimes"]["fake"]["opens"].append("*.gguf"))
+    gguf(folder / "hears.gguf", **MODEL | {"tokenizer.chat_template": "{{ tools }}"})
+    for name in ("a.fake", "b.fake"):
+        os.utime(folder / name, (1, 1))
+    app.rescan()
+    edit(app, lambda d: [d["models"][name].update(type="asr") for name in ("a", "hears")])
+    assert {m["name"]: (m["type"], m["tools"]) for m in app.overview()["models"]} == {"a": ("asr", False), "b": ("llm", True), "hears": ("asr", False)}
+
+
+def test_a_type_set_right_in_the_setup_file_gives_the_tools_back(app):
+    folder = Path(app.store.data["modelDirectories"][0])
+    (folder / "whisper-x.fake").touch()
+    os.utime(folder / "whisper-x.fake", (1, 1))
+    app.rescan()
+    assert (model(app, "whisper-x")["type"], model(app, "whisper-x")["tools"]) == ("asr", False)
+    edit(app, lambda d: d["models"]["whisper-x"].update(type="llm"))  # it only has the name of one
+    assert (model(app, "whisper-x")["type"], model(app, "whisper-x")["tools"]) == ("llm", True)
+
+
+def test_overview_reads_context_and_tools_from_a_gguf_file(app):
+    folder = Path(app.store.data["modelDirectories"][0])
+    edit(app, lambda d: d["runtimes"]["fake"]["opens"].append("*.gguf"))
+    gguf(folder / "chat.gguf", **MODEL | {"tokenizer.chat_template": "{{ tools }}"})
+    gguf(folder / "plain.gguf", **MODEL)
+    app.rescan()
+    assert [(m["type"], m["context"], m["tools"]) for m in map(lambda n: model(app, n), ("chat", "plain"))] == [("llm", 8192, True), ("llm", 8192, False)]
+
+
+def test_the_setup_file_can_say_the_type(app):
+    edit(app, lambda d: d["models"]["a"].update(type="ocr"))
+    app.rescan()
+    assert model(app, "a")["type"] == "ocr" and model(app, "b")["type"] == "llm"
+
+
+def test_a_wrong_type_in_the_setup_file_is_refused(app):
+    edit(app, lambda d: d["models"]["a"].update(type="speech"))
+    assert "models.a.type: Must be one of: llm, vlm, asr" in app.state()["configError"]
+    assert model(app, "a")["type"] == "llm"  # the last good file is still used
+
+
+def test_an_image_file_or_a_version_with_images_makes_a_vlm(app):
+    def change(d):
+        d["runtimes"]["fake"]["settings"]["images"]["choices"]["on"] = []  # like a runtime that needs no image file
+        d["models"]["a"]["companions"]["mmproj"] = d["models"]["b"]["file"]
+        d["models"]["b"]["versions"][0]["settings"]["images"] = "on"
+    edit(app, change)
+    for name in ("a.fake", "b.fake"):
+        os.utime(Path(app.store.data["modelDirectories"][0]) / name, (1, 1))  # long since arrived, so the scan has them
+    app.rescan()
+    assert [m["type"] for m in app.overview()["models"]] == ["vlm", "vlm"]
+    edit(app, lambda d: d["models"]["a"].update(type="llm"))
+    assert model(app, "a")["type"] == "llm"
+
+
+def test_a_model_whose_file_is_gone_keeps_the_type_its_name_gives(app):
+    folder = Path(app.store.data["modelDirectories"][0])
+    (folder / "whisper-x.fake").touch()
+    os.utime(folder / "whisper-x.fake", (1, 1))
+    app.rescan()
+    assert model(app, "whisper-x")["type"] == "asr"
+    for name in ("whisper-x.fake", "a.fake"):
+        (folder / name).unlink()
+    app.rescan()
+    gone = {m["name"]: (m["missing"], m["type"], m["context"], m["tools"]) for m in app.overview()["models"]}
+    assert gone["whisper-x"] == (True, "asr", None, False) and gone["a"] == (True, "llm", None, False)
 
 
 # ---- Favorites and families

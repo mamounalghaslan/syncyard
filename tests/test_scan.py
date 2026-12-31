@@ -428,3 +428,144 @@ def test_a_file_runtime_that_also_uses_the_folder_leaves_the_other_models_in_it(
     s = scan(models, SPEECH, NOW)
     assert names(s) == ["voices/talker-a.gguf", "voices/talker-b.gguf"]
     assert [m.size for m in s.models] == [(models / m.file).stat().st_size for m in s.models]
+
+
+# ---- Types
+
+VISION = {"general.type": "mmproj", "general.architecture": "clip", "clip.has_vision_encoder": 1}
+HEARING = {"general.type": "mmproj", "general.architecture": "clip", "clip.has_audio_encoder": 1}
+
+
+def readme(path: Path, tag: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(f"---\nlicense: mit\npipeline_tag: {tag}\n---\n# A model\n")
+    old(path)
+
+
+def types(s: Scan) -> list[str]:
+    return [m.type for m in s.models]
+
+
+def test_a_chat_model_is_an_llm(models):
+    gguf(models / "m.gguf", **MODEL)
+    assert [(m.type, m.tools) for m in run(models).models] == [("llm", False)]
+
+
+def test_a_template_that_takes_tools(models):
+    gguf(models / "m.gguf", **MODEL | {"tokenizer.chat_template": "{% if tools %}{{ tools }}{% endif %}"})
+    assert run(models).models[0].tools
+
+
+@pytest.mark.parametrize("image, name, kind", [
+    (VISION, "m", "vlm"), (HEARING, "m", "asr"), (VISION | HEARING, "m", "vlm"), ({"general.architecture": "clip"}, "m", "vlm"),
+    (VISION, "nuqta-ocr-4b", "ocr"), (VISION, "embeddinggemma-2", "embedding")])
+def test_an_image_file_gives_the_type_unless_the_name_does(models, image, name, kind):
+    gguf(models / "a" / f"{name}.gguf", **MODEL)
+    gguf(models / "a" / "mmproj.gguf", **image)
+    s = run(models)
+    assert types(s) == [kind] and s.models[0].companions == {"mmproj": "a/mmproj.gguf"}
+
+
+def test_a_file_that_is_not_gguf_has_no_template_to_say_it_takes_no_tools(models):
+    for name in ("chat.fake", "whisper-small.fake"):
+        weights(models / name, 1)
+    s = scan(models, {"r": {"opens": ["*.fake"], "command": ["r", "{file}"]}}, NOW)
+    # whether its type calls tools at all is for who knows the type the setup file gives it
+    assert [(m.file, m.type, m.tools) for m in s.models] == [("chat.fake", "llm", True), ("whisper-small.fake", "asr", True)]
+
+
+def test_a_readme_beside_the_file_gives_the_type(models):
+    gguf(models / "a" / "m.gguf", **MODEL)
+    readme(models / "a" / "README.md", "text-to-speech")
+    assert types(run(models)) == ["tts"]
+
+
+def test_a_readme_with_more_front_matter_than_is_read(models):
+    gguf(models / "e5" / "m.gguf", **MODEL)
+    (models / "e5" / "README.md").write_text("---\npipeline_tag: feature-extraction\nmodel-index:\n" + "- name: a result\n" * 2000 + "---\n# A model\n")
+    old(models / "e5" / "README.md")
+    assert types(run(models)) == ["embedding"]
+
+
+def test_a_readme_above_the_file_gives_the_type(models):
+    gguf(models / "fam" / "a" / "q" / "m.gguf", **MODEL)
+    readme(models / "fam" / "README.md", "text-to-speech")
+    assert types(run(models)) == ["tts"]
+
+
+def test_the_nearest_readme_counts(models):
+    gguf(models / "fam" / "a" / "m.gguf", **MODEL)
+    readme(models / "fam" / "README.md", "text-to-speech")
+    readme(models / "fam" / "a" / "README.md", "automatic-speech-recognition")
+    assert types(run(models)) == ["asr"]
+
+
+def test_a_readme_in_the_model_folder_is_not_about_one_model(models):
+    gguf(models / "a" / "m.gguf", **MODEL)
+    readme(models / "README.md", "text-to-speech")
+    assert types(run(models)) == ["llm"]
+
+
+def test_a_name_counts_before_a_readme(models):
+    gguf(models / "a" / "whisper-tiny.gguf", **MODEL)
+    readme(models / "a" / "README.md", "text-generation")
+    assert types(run(models)) == ["asr"]
+
+
+def test_a_readme_counts_before_an_image_file(models):
+    gguf(models / "a" / "m.gguf", **MODEL)
+    gguf(models / "a" / "mmproj.gguf", **VISION)
+    readme(models / "a" / "README.md", "feature-extraction")
+    assert types(run(models)) == ["embedding"]
+
+
+@pytest.mark.parametrize("content", [b"\xff\xfe\x00---\npipeline_tag: text-to-speech", b"x" * 5_000_000, b"", b"---\npipeline_tag: [\n"])
+def test_a_readme_that_says_nothing_of_use(models, content):
+    gguf(models / "a" / "m.gguf", **MODEL)
+    (models / "a" / "README.md").write_bytes(content)
+    old(models / "a" / "README.md")
+    assert types(run(models)) == ["llm"]
+
+
+def test_a_readme_that_cannot_be_read(models):
+    gguf(models / "a" / "m.gguf", **MODEL)
+    readme(models / "a" / "README.md", "text-to-speech")
+    (models / "a" / "README.md").chmod(0)
+    assert types(run(models)) == ["llm"]
+    (models / "a" / "README.md").chmod(0o644)  # the same file, as old and as long: it is read again
+    assert types(run(models)) == ["tts"]
+
+
+def test_what_nothing_opens_in_a_listed_folder_inside_another(tmp_path):
+    root = tmp_path / "models"
+    gguf(root / "sub" / "m.gguf", **MODEL)
+    weights(root / "sub" / "voices" / "kokoro.pt", 1)
+    weights(root / "loose.onnx", 1)
+    s = scan_all([str(root), str(root / "sub")], RUNTIMES, NOW)
+    assert [(o.title, o.root) for o in s.others] == [("loose", str(root)), ("voices", str(root / "sub"))]  # the innermost, like a model's
+
+
+def test_what_nothing_opens_has_a_type_and_its_listed_folder(tmp_path):
+    root = tmp_path / "models"
+    weights(root / "Voice" / "tts" / "t.pt", 1)
+    weights(root / "x" / "model.safetensors", 1)
+    readme(root / "x" / "README.md", "automatic-speech-recognition")
+    weights(root / "loose.onnx", 1)
+    s = scan_all([f"{root}/"], RUNTIMES, NOW)
+    assert [(o.title, o.type, o.root) for o in s.others] == [("loose", "", f"{root}/"), ("Voice", "tts", f"{root}/"), ("x", "asr", f"{root}/")]
+
+
+def test_most_readmes_decide_for_a_folder_of_several(tmp_path):
+    root = tmp_path / "models"
+    for below, tag in [("a", "automatic-speech-recognition"), ("b", "text-to-speech"), ("c", "text-to-speech"), ("d", "fill-mask")]:
+        weights(root / "pack" / below / "model.safetensors", 1)
+        readme(root / "pack" / below / "README.md", tag)
+    assert [(o.title, o.type) for o in scan_all([str(root)], RUNTIMES, NOW).others] == [("pack", "tts")]
+
+
+def test_a_readme_that_calls_it_text_generation_does_not_hide_an_image_file(models):
+    for name, image in (("a", VISION), ("b", HEARING)):
+        gguf(models / name / "m.gguf", **MODEL)
+        gguf(models / name / "mmproj.gguf", **image)
+        readme(models / name / "README.md", "text-generation")
+    assert types(run(models)) == ["vlm", "asr"]

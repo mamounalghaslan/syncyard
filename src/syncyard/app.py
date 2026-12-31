@@ -11,6 +11,7 @@ from contextlib import contextmanager
 from dataclasses import asdict
 from pathlib import Path
 
+from . import kinds
 from . import scan as scanner
 from .command import CommandError, build, errors, home
 from .config import Broken, Store
@@ -280,6 +281,8 @@ class App:
         models, ratings = [], self.ratings.models
         for name, entry, folder in self._cards(data):
             size, seen = self._size(self._path(data, name)), found.get(scanner.real(entry["file"]))
+            versions = [{"extraArguments": [], "favorite": False} | v | {"told": self._told(data, name, v)} for v in entry["versions"]]
+            kind = entry.get("type") or self._type(entry, seen, folder, versions)
             models.append({
                 "name": name, "title": self._title(name, entry), "file": entry["file"], "missing": size is None,
                 "folder": folder, "away": size is None and bool(self._away(data, name)),
@@ -287,8 +290,10 @@ class App:
                 "size": seen.size if seen else size or 0, "favorite": entry.get("favorite", False),
                 "rating": {key: ratings[name][key] for key in ("page", "likes")} if name in ratings else None,
                 "new": "current" not in entry, "thinking": entry.get("thinking", False), "companions": entry.get("companions", {}),
+                "type": kind, "context": seen.context if seen and type(seen.context) is int else None,
+                "tools": bool(seen and seen.tools) and kind in ("llm", "vlm"),  # only a model that chats calls them
                 "runtimes": scanner.openers(Path(entry["file"]), data["runtimes"]), "current": entry.get("current"),
-                "versions": [{"extraArguments": [], "favorite": False} | v | {"told": self._told(data, name, v)} for v in entry["versions"]],
+                "versions": versions,
                 "harness": {"in": name in by_name, "linked": name in linked,
                             "differences": self._differences(data, name, by_name[name]) if name in by_name else []}})
         default, lost = self.pi.default(), self.pi.lost_default()
@@ -305,6 +310,13 @@ class App:
                                       "drive": asdict(drive) if (drive := self._scan.drives.get(path)) else None} for path in data["modelDirectories"]],
                 "unopened": self._scan.unopened, "downloading": self._scan.downloading, "runtimes": runtimes, "models": models,
                 "others": [asdict(other) for other in self._scan.others], "harnesses": {"pi": pi}}
+
+    @staticmethod
+    def _type(entry: dict, seen: scanner.Found | None, folder: str, versions: list[dict]) -> str:
+        """The type of a model whose entry doesn't say: what the scan found, or what its name gives away while its file can't be seen."""
+        kind = seen.type if seen else kinds.named(str(scanner.below(entry["file"], folder))) or "llm"
+        sees = entry.get("companions", {}).get("mmproj") or any(v["told"]["images"] for v in versions)
+        return "vlm" if kind == "llm" and sees else kind
 
     def _version_text(self, runtime: dict) -> str:
         command = [home(item) for item in runtime.get("versionCommand", [])]

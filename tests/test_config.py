@@ -333,3 +333,11 @@ def test_favorite_is_true_or_false(config):
     assert check(config) == []
     config["models"]["a"]["favorite"] = config["models"]["a"]["versions"][0]["favorite"] = "yes"
     assert check(config) == ["models.a.favorite: Must be true or false", "models.a.versions[0].favorite: Must be true or false"]
+
+
+def test_type_is_one_of_the_eight(config):
+    config["models"]["a"]["type"] = "asr"
+    assert check(config) == []
+    for wrong in ("speech", "ASR", "", 3, None, ["asr"]):
+        config["models"]["a"]["type"] = wrong
+        assert check(config) == ["models.a.type: Must be one of: llm, vlm, asr, clip, ocr, tts, embedding, image"]

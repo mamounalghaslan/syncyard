@@ -142,7 +142,7 @@ An example, from the test setup with a stand-in runtime called `fake`:
 | `models` | The models. See below. |
 | `harnesses` | `pi`. See below. |
 
-Each item of `others` is one folder of weight files that no runtime opens, or one such file that lies among models. It has `folder` (its path), `title`, `size` in bytes and `files` (how many weight files).
+Each item of `others` is one folder of weight files that no runtime opens, or one such file that lies among models. It has `folder` (its path), `title`, `size` in bytes, `files` (how many weight files), `root` (the listed folder it is under, as the setup file writes it) and `type`: one of the types below, or `""` when neither its name nor a README beside it says.
 
 Each of `runtimes` is the description from the setup file (`command`, `port`, `opens`, `ready` and `settings`, and `environment`, `page` and others only if the file has them) with three fields added: `program` (the program and what belongs to it, before the first option), `programFound`, and `versionText` (what the program says its version is, or `""`).
 
@@ -161,6 +161,9 @@ Each of `models`:
 | `away` | It is missing, and a listed folder it is under couldn't be read at the last look. That is `folder`, or another one that a link in its path leads to. |
 | `new` | It has never run. |
 | `thinking` | Whether it can think. |
+| `type` | What type of model it is: `llm`, `vlm`, `asr`, `clip`, `ocr`, `tts`, `embedding` or `image` (image generation). It is the `type` of the setup file if that has one. Otherwise Syncyard tells from the words in the file's path, then from `pipeline_tag` in the nearest `README.md` beside or above the file (not one in the model folder itself, which is about everything), then from its image file: one that sees makes a `vlm`, one that only hears an `asr`. Anything else is an `llm`. A README that says `llm` gives way to an image file, and an `llm` with a version that has images on is a `vlm`. While the file can't be seen, only its path and its image file count. |
+| `context` | The largest context the model was made for, if its file says so, or `null`. |
+| `tools` | Whether it can call tools: it is an `llm` or a `vlm`, and its chat template takes them. A file that isn't GGUF has no template to read, and is taken to have one that does. `false` while the file can't be seen. |
 | `favorite` | It has a star. All files with one title have it or don't, when set through `/api/favorite`. |
 | `runtimes` | The runtimes that open this kind of file. |
 | `current` | The version that last became ready, or `null`. |
@@ -265,6 +268,9 @@ An example, from the test setup. It has one extra weight file, in `/models/extra
       "size": 0,
       "new": false,
       "thinking": false,
+      "type": "llm",
+      "context": null,
+      "tools": true,
       "companions": {},
       "runtimes": ["fake"],
       "current": "First",
@@ -304,6 +310,9 @@ An example, from the test setup. It has one extra weight file, in `/models/extra
       "size": 0,
       "new": true,
       "thinking": false,
+      "type": "llm",
+      "context": null,
+      "tools": true,
       "companions": {},
       "runtimes": ["fake"],
       "current": null,
@@ -336,7 +345,9 @@ An example, from the test setup. It has one extra weight file, in `/models/extra
       "folder": "/models/extras",
       "title": "extras",
       "size": 1024,
-      "files": 1
+      "files": 1,
+      "type": "",
+      "root": "/models"
     }
   ],
   "harnesses": {
