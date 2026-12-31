@@ -1,0 +1,37 @@
+{
+  "command": [
+    "crispembed-server",
+    "--offline",
+    "--vit",
+    "{file}",
+    "--host",
+    "127.0.0.1",
+    "--port",
+    "{port}"
+  ],
+  "programs": [
+    "crispembed-server"
+  ],
+  "environment": {},
+  "port": 9936,
+  "opens": [
+    "clip-vit-*.gguf"
+  ],
+  "ready": "/health/ready",
+  "page": "/health",
+  "settings": {
+    "text": {
+      "label": "Text encoder",
+      "group": "loading",
+      "type": "choice",
+      "default": "CLIP base",
+      "choices": {
+        "CLIP base": [
+          "--clip-text",
+          "{folder}/clip-text-base-q8_0.gguf"
+        ],
+        "none": []
+      }
+    }
+  }
+}

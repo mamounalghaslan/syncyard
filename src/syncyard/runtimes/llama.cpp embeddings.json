@@ -1,0 +1,50 @@
+{
+  "command": [
+    "llama-server",
+    "-m",
+    "{file}",
+    "--alias",
+    "{name}",
+    "--host",
+    "127.0.0.1",
+    "--port",
+    "{port}",
+    "--embeddings"
+  ],
+  "versionCommand": [
+    "llama-server",
+    "--version"
+  ],
+  "programs": [
+    "llama-server"
+  ],
+  "environment": {},
+  "port": 9935,
+  "opens": [
+    "embeddinggemma-*.gguf",
+    "*-embedding-*.gguf",
+    "*-Embedding-*.gguf",
+    "bge-*.gguf"
+  ],
+  "ready": "/health",
+  "page": "/",
+  "settings": {
+    "context": {
+      "label": "Context",
+      "group": "loading",
+      "type": "number",
+      "min": 512,
+      "max": 1048576,
+      "whole": true,
+      "default": 2048,
+      "arguments": [
+        "-c",
+        "{value}",
+        "-b",
+        "{value}",
+        "-ub",
+        "{value}"
+      ]
+    }
+  }
+}

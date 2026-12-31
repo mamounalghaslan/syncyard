@@ -1,0 +1,55 @@
+{
+  "command": [
+    "sd-server",
+    "-m",
+    "{file}",
+    "--listen-ip",
+    "127.0.0.1",
+    "--listen-port",
+    "{port}",
+    "--model-dir",
+    "{folder}",
+    "--output-dir",
+    "~/Pictures/syncyard"
+  ],
+  "versionCommand": [
+    "sd-server",
+    "--version"
+  ],
+  "programs": [
+    "sd-server"
+  ],
+  "environment": {},
+  "port": 9938,
+  "opens": [
+    "flux1-*-fp8.safetensors",
+    "sd_xl_*.safetensors"
+  ],
+  "ready": "/v1/models",
+  "page": "/",
+  "settings": {
+    "steps": {
+      "label": "Steps",
+      "group": "answers",
+      "type": "number",
+      "min": 1,
+      "max": 150,
+      "whole": true,
+      "arguments": [
+        "--steps",
+        "{value}"
+      ]
+    },
+    "cfg": {
+      "label": "Guidance (CFG)",
+      "group": "answers",
+      "type": "number",
+      "min": 0,
+      "max": 30,
+      "arguments": [
+        "--cfg-scale",
+        "{value}"
+      ]
+    }
+  }
+}

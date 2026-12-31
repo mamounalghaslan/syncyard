@@ -1,0 +1,74 @@
+{
+  "command": [
+    "sd-server",
+    "--diffusion-model",
+    "{file}",
+    "--listen-ip",
+    "127.0.0.1",
+    "--listen-port",
+    "{port}",
+    "--model-dir",
+    "{folder}",
+    "--output-dir",
+    "~/Pictures/syncyard"
+  ],
+  "versionCommand": [
+    "sd-server",
+    "--version"
+  ],
+  "programs": [
+    "sd-server"
+  ],
+  "environment": {},
+  "port": 9937,
+  "opens": [
+    "krea2_*.safetensors",
+    "qwen_image_*_int8*.safetensors"
+  ],
+  "ready": "/v1/models",
+  "page": "/",
+  "settings": {
+    "parts": {
+      "label": "Text encoder and VAE",
+      "group": "loading",
+      "type": "choice",
+      "choices": {
+        "Krea 2": [
+          "--llm",
+          "{folder}/../text_encoders/qwen3vl_4b_fp8_scaled.safetensors",
+          "--vae",
+          "{folder}/../vae/qwen_image_vae.safetensors"
+        ],
+        "Qwen-Image 2.1": [
+          "--llm",
+          "{folder}/../text_encoders/qwen3vl_8b_int8_convrot.safetensors",
+          "--vae",
+          "{folder}/../vae/qwen_image_2.1_vae_bf16.safetensors"
+        ]
+      }
+    },
+    "steps": {
+      "label": "Steps",
+      "group": "answers",
+      "type": "number",
+      "min": 1,
+      "max": 150,
+      "whole": true,
+      "arguments": [
+        "--steps",
+        "{value}"
+      ]
+    },
+    "cfg": {
+      "label": "Guidance (CFG)",
+      "group": "answers",
+      "type": "number",
+      "min": 0,
+      "max": 30,
+      "arguments": [
+        "--cfg-scale",
+        "{value}"
+      ]
+    }
+  }
+}

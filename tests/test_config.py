@@ -163,6 +163,10 @@ def schema_keys(node) -> set:
     return {k for v in node for k in schema_keys(v)} if isinstance(node, list) else set()
 
 
+def test_a_new_setup_has_no_mistakes():
+    assert check(default()) == []
+
+
 def test_schema_covers_every_field():
     from importlib import resources
     schema = json.loads(resources.files("syncyard").joinpath("syncyard.schema.json").read_text())

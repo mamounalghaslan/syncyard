@@ -70,11 +70,29 @@ To let an agent manage your models, point it at the file and at [its schema](src
 
 ## Runtimes
 
-Descriptions for [llama.cpp](https://github.com/ggml-org/llama.cpp), Basalt and, for speech, [qwentts.cpp](https://github.com/ServeurpersoCom/qwentts.cpp) are included. Those are the only three that have been tested. They start `llama-server`, `basalt-inference serve` and `tts-server`. If your programs have other names, change **Program** on the Runtimes page. The names Syncyard looks for on other ports are the `programs` list in the runtime's description in the setup file, which that change does not update.
+These descriptions are included:
 
-qwentts.cpp runs Qwen3-TTS. Keep its `qwen-talker-*.gguf` models and the `qwen-tokenizer-12hz-*.gguf` file in one folder. The server answers on `/v1/audio/speech`.
+| Runtime | For | Starts | Opens | Tested with |
+|---|---|---|---|---|
+| [llama.cpp](https://github.com/ggml-org/llama.cpp) | chat, images, speech to text, OCR | `llama-server` | `*.gguf` | many models |
+| Basalt | chat | `basalt-inference serve` | `*.basalt` | Qwen4 |
+| [qwentts.cpp](https://github.com/ServeurpersoCom/qwentts.cpp) | text to speech | `tts-server` | `qwen-talker-*.gguf` | Qwen3-TTS |
+| [whisper.cpp](https://github.com/ggml-org/whisper.cpp) | speech to text | `whisper-server` | `ggml-*.bin` | Whisper large-v3-turbo, English and Arabic |
+| llama.cpp embeddings | embeddings | `llama-server --embeddings` | `embeddinggemma-*.gguf`, `*-embedding-*.gguf`, `bge-*.gguf` | EmbeddingGemma 2 |
+| [CrispEmbed](https://github.com/CrispStrobe/CrispEmbed) | CLIP | `crispembed-server` | `clip-vit-*.gguf` | [CLIP ViT-B/16](https://huggingface.co/cstr/clip-vit-base-patch16-GGUF) |
+| [stable-diffusion.cpp](https://github.com/leejet/stable-diffusion.cpp) | image generation, a model in parts | `sd-server --diffusion-model` | `krea2_*.safetensors`, `qwen_image_*_int8*.safetensors` | Krea 2 Turbo FP8, Qwen-Image 2.1 INT8 |
+| stable-diffusion.cpp checkpoint | image generation, a model in one file | `sd-server -m` | `flux1-*-fp8.safetensors`, `sd_xl_*.safetensors` | FLUX.1 schnell FP8 |
 
-A new setup gets all three. To add one to an older setup, copy its description from [the included ones](src/syncyard/runtimes) to `runtimes` in the setup file, under the file's name without `.json`.
+Nothing else has been tested: no SDXL file, and not the NVFP4 file of Krea 2, which stable-diffusion.cpp could not read. If your programs have other names, change **Program** on the Runtimes page. The names Syncyard looks for on other ports are the `programs` list in the runtime's description in the setup file, which that change does not update.
+
+- **qwentts.cpp** runs Qwen3-TTS. Keep its `qwen-talker-*.gguf` models and the `qwen-tokenizer-12hz-*.gguf` file in one folder. The server answers on `/v1/audio/speech`.
+- **whisper.cpp** answers on `/v1/audio/transcriptions`. The language is a setting of the model, as is translating to English.
+- **llama.cpp embeddings** answers on `/v1/embeddings`. A file it opens is left to it alone, so llama.cpp doesn't offer to chat with it.
+- **CrispEmbed** takes the image half of a CLIP model as the model, and looks for the text half, `clip-text-base-q8_0.gguf`, in the same folder. It reads only its own GGUF files, so not SigLIP or other CLIP models as they are downloaded.
+- **stable-diffusion.cpp** needs the text encoder and the VAE that belong to a model in parts. Choose them under **Text encoder and VAE** on the model's card before loading it: the choices expect the folders `text_encoders` and `vae` beside the model's `diffusion_models` folder, with the file names of the Krea 2 and Qwen-Image 2.1 downloads for ComfyUI. A model in parts can make no picture without them.
+- Both image runtimes have **Steps** and **Guidance (CFG)**. The server starts with 20 steps and a guidance of 7, which is far too much for a turbo or schnell model: FLUX.1 schnell wants 4 steps and a guidance of 1, Krea 2 Turbo 8 steps and 1. Pictures are asked for on `/v1/images/generations`.
+
+A new setup gets all of them. To add one to an older setup, copy its description from [the included ones](src/syncyard/runtimes) to `runtimes` in the setup file, under the file's name without `.json`.
 
 Any other runtime can be described without changing code, if it starts with one command, loads one model, stays in the foreground and offers an OpenAI-style API. Press **Add runtime**, or add it to the file under `runtimes`:
 

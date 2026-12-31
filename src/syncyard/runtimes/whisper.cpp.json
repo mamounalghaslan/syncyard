@@ -1,0 +1,125 @@
+{
+  "command": [
+    "whisper-server",
+    "-m",
+    "{file}",
+    "--host",
+    "127.0.0.1",
+    "--port",
+    "{port}",
+    "--inference-path",
+    "/v1/audio/transcriptions"
+  ],
+  "programs": [
+    "whisper-server"
+  ],
+  "environment": {},
+  "port": 9934,
+  "opens": [
+    "ggml-*.bin"
+  ],
+  "ready": "/health",
+  "page": "/",
+  "settings": {
+    "language": {
+      "label": "Language",
+      "group": "answers",
+      "type": "choice",
+      "default": "auto",
+      "choices": {
+        "auto": [
+          "-l",
+          "auto"
+        ],
+        "Arabic": [
+          "-l",
+          "ar"
+        ],
+        "Chinese": [
+          "-l",
+          "zh"
+        ],
+        "Dutch": [
+          "-l",
+          "nl"
+        ],
+        "English": [
+          "-l",
+          "en"
+        ],
+        "French": [
+          "-l",
+          "fr"
+        ],
+        "German": [
+          "-l",
+          "de"
+        ],
+        "Hindi": [
+          "-l",
+          "hi"
+        ],
+        "Indonesian": [
+          "-l",
+          "id"
+        ],
+        "Italian": [
+          "-l",
+          "it"
+        ],
+        "Japanese": [
+          "-l",
+          "ja"
+        ],
+        "Korean": [
+          "-l",
+          "ko"
+        ],
+        "Persian": [
+          "-l",
+          "fa"
+        ],
+        "Polish": [
+          "-l",
+          "pl"
+        ],
+        "Portuguese": [
+          "-l",
+          "pt"
+        ],
+        "Russian": [
+          "-l",
+          "ru"
+        ],
+        "Spanish": [
+          "-l",
+          "es"
+        ],
+        "Turkish": [
+          "-l",
+          "tr"
+        ],
+        "Ukrainian": [
+          "-l",
+          "uk"
+        ],
+        "Urdu": [
+          "-l",
+          "ur"
+        ]
+      }
+    },
+    "translate": {
+      "label": "Translate to English",
+      "group": "answers",
+      "type": "choice",
+      "default": "off",
+      "choices": {
+        "off": [],
+        "on": [
+          "--translate"
+        ]
+      }
+    }
+  }
+}
