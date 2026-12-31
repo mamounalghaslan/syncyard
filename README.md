@@ -31,6 +31,8 @@ A model server that you started yourself is noticed: Syncyard shows it, and neve
 Every model is a card. Click one to see its settings and saved versions beside the others, and to load or unload it. Loading a model unloads the one that runs.
 
 - Sort the cards by name, size or rating, and group them by family: the first folder below your model folder.
+- **Filters** opens the rows that narrow the cards: by type, runtime, what a model can do (images, thinking, tools), size, context, status, folder, and whether it is in Pi. Choices in one row widen each other, except in **Can do**, where a model must do all of them; the rows narrow each other. Each choice says how many cards it would show, and what you have pressed is listed above the cards, where it can be removed.
+- A model's type is one of LLM, VLM, ASR, CLIP, OCR, TTS, Embedding and Image generation. Syncyard reads it from the file's name and folders, then from the README downloaded with it, then from the file that lets it see or hear. If it gets one wrong, set `type` in the setup file.
 - Open a model and press the star beside its name, or beside one of its versions, to keep it among your favorites.
 - The rating is the number of likes of the Hugging Face page a model was downloaded from. It is known only for models downloaded with Hugging Face's own tools, and changes only when you press **Refresh ratings**.
 - The button that says how many models and folders there are opens the list of folders. It says which are on another drive and whether that is mounted, and **Refresh** reads them all again at once. Otherwise the page does that every 30 seconds.
@@ -59,6 +61,7 @@ Everything Syncyard knows is in `~/.config/syncyard/syncyard.json`: model folder
 - A change is picked up within about two seconds and checked first. If it has a mistake, Syncyard keeps using the last good one and tells you what is wrong.
 - `modelDirectories` is a list of full paths, and every model's `file` and `companions` are full paths too. A path can start with `~/`. If you move a folder, press **Change** beside it in the list of folders, or use the [`change` address of the API](docs/api.md#apimodel-directorieschange). Both rewrite the paths of its models.
 - `"favorite": true` on a model or a version gives it a star.
+- `"type"` on a model says what it is when Syncyard reads it wrong: `llm`, `vlm`, `asr`, `clip`, `ocr`, `tts`, `embedding` or `image`. Syncyard never writes it.
 - A file from version 0.1, with one model directory, is upgraded when it is first read. A copy of the old one is kept with the others.
 - Editing the file never starts or stops a model, and never changes a harness. The page shows what is out of date, and you decide when to apply it.
 - The last 20 copies are kept in `~/.local/state/syncyard/`.

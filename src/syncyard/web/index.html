@@ -23,13 +23,15 @@
   <section id="shelf" aria-label="Models">
     <div id="tools">
       <input id="search" type="search" placeholder="Find a model" aria-label="Find a model">
-      <div class="seg" id="filter" role="group" aria-label="Runtime"></div>
+      <button id="filtersButton" data-key="filters" aria-expanded="false" aria-controls="filters">Filters</button>
       <button id="favorites">★ Favorites</button>
       <label class="check"><input type="checkbox" id="family">By family</label>
       <div class="sort"><span class="dim">Sort</span><div class="seg" id="sort" role="group" aria-label="Sort"></div></div>
       <div class="sort"><button id="refresh">Refresh ratings</button><span class="dim" id="checked" role="status"></span></div>
       <button class="end" id="found" title="See and change the model folders"></button>
     </div>
+    <div id="active" role="group" aria-label="Pressed filters" hidden></div>
+    <div id="filters" role="group" aria-label="Filters" hidden></div>
     <div id="cards"></div>
     <div id="others" hidden></div>
   </section>

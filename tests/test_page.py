@@ -16,6 +16,7 @@ from playwright.sync_api import Error, expect, sync_playwright
 from syncyard import drives
 from test_ratings import downloaded
 from test_ratings import page as hub_page
+from test_scan import MODEL, gguf
 from test_theme import NIGHT
 
 
@@ -67,6 +68,11 @@ def open_card(page, title):
     if page.locator("#details").is_hidden() or page.locator("#title").inner_text() != title:
         card(page, title).locator(".open").click()
     expect(page.locator("#title")).to_have_text(title)
+
+
+def choice(page, row, key):
+    """One choice of a row of filters."""
+    return page.locator(f"#flt-{row} button[data-choice={json.dumps(key)}]")
 
 
 def answer(page, name):
@@ -662,12 +668,12 @@ def test_two_files_one_card(page, web):
 
 
 def test_marks_on_a_card(page, web):
-    expect(card(page, "A").locator(".marks")).to_have_text("")
+    expect(card(page, "A").locator(".marks")).to_have_text("LLM")
     change(web, lambda d: (d["models"]["a"].update(thinking=True), d["models"]["a"]["companions"].update(mmproj=d["models"]["b"]["file"])))
-    expect(card(page, "A").locator(".marks")).to_have_text("images · thinking")
+    expect(card(page, "A").locator(".marks")).to_have_text("VLM · images · thinking")
     web.app.pi.file.parent.mkdir()
     button(page, "Add to Pi", "#harnesses").click()
-    expect(card(page, "A").locator(".marks")).to_have_text("images · thinking · in Pi")
+    expect(card(page, "A").locator(".marks")).to_have_text("VLM · images · thinking · in Pi")
 
 
 def test_a_folder_that_is_not_connected(page, web, tmp_path):
@@ -708,7 +714,8 @@ def test_what_nothing_opens(page, web):
     page.locator("#search").fill("a")
     expect(others).to_be_hidden()
     page.locator("#search").fill("")
-    button(page, "fake", "#filter").click()
+    page.locator("#filtersButton").click()
+    choice(page, "runtime", "fake").click()
     expect(others).to_be_hidden()
     expect(page.locator("#cards .card")).to_have_count(2)
 
@@ -1282,3 +1289,358 @@ def test_a_drive_that_comes_back_while_the_folders_are_open(page, web, tmp_path)
     web.app.rescan()
     expect(rows.last).to_contain_text("1 model")
     expect(page.locator("#fo-path")).to_have_value("/half/typed")
+
+
+# ---- Filters
+
+@pytest.fixture
+def typed(shelf, web):
+    """The five models made different in every way a filter looks at, and a folder of voices that nothing opens.
+
+    Elm 7B    LLM  1 MB   tools                     new
+    Oak 3B    LLM  30 GB  tools  thinking
+    Wren 1B   VLM  3 MB   tools  thinking  images        in Pi
+    Wren 2B   ASR  5 MB
+    Wren 10B  VLM  10 GB  tools
+    """
+    folder = Path(web.app.store.data["modelDirectories"][0])
+    for file, size in [(folder / "birds" / "wren-10b.fake", 10 * 10**9), (folder / "trees" / "oak-3b.fake", 30 * 10**9), (folder / "voices" / "kokoro.safetensors", 2 * 10**6)]:
+        settled(file)
+        os.truncate(file, size)  # a hole, not that much of the disk
+        os.utime(file, (time.time() - 60,) * 2)
+
+    def different(d):
+        m = d["models"]
+        m["wren-1b"].update(type="vlm", thinking=True, companions={"mmproj": m["elm-7b"]["file"]})
+        m["wren-2b"].update(type="asr")
+        m["wren-10b"].update(type="vlm")
+        m["oak-3b"].update(thinking=True)
+        del m["elm-7b"]["current"]
+    change(web, different)
+    web.app.pi.file.parent.mkdir()
+    web.app.pi.file.write_text('{"providers": {}}')
+    wait(lambda: "type" in web.app.store.data["models"]["wren-2b"])
+    web.app.harness_put("wren-1b")
+    shelf.reload()
+    expect(shelf.locator("#cards .card")).to_have_count(5)
+    expect(shelf.locator("#others .card")).to_have_count(1)
+    expect(card(shelf, "Wren 1B").locator(".marks")).to_contain_text("in Pi")
+    shelf.locator("#filtersButton").click()
+    return shelf
+
+
+def counts(page, row):
+    """What each choice of a row would show, by its key. A choice that can't be pressed has its number in brackets."""
+    return page.locator(f"#flt-{row} button").evaluate_all(
+        "all => Object.fromEntries(all.map(b => [b.dataset.choice, b.disabled ? `(${b.querySelector('.n').textContent})` : b.querySelector('.n').textContent]))")
+
+
+def test_the_filters_open_and_close(shelf):
+    panel, opener = shelf.locator("#filters"), shelf.locator("#filtersButton")
+    expect(panel).to_be_hidden()
+    expect(shelf.locator("#active")).to_be_hidden()
+    expect(opener).to_have_text("Filters")
+    expect(opener).to_have_attribute("aria-expanded", "false")
+    opener.click()
+    expect(panel).to_be_visible()
+    expect(opener).to_have_attribute("aria-expanded", "true")
+    expect(opener).to_be_focused()
+    assert panel.locator(".seg").evaluate_all("rows => rows.map(r => r.id + ' ' + r.getAttribute('aria-label'))") == [
+        "flt-type Type", "flt-runtime Runtime", "flt-can Can do", "flt-size Size", "flt-context Context", "flt-status Status", "flt-folder Folder", "flt-pi In Pi"]
+    assert shelf.locator("#flt-type .l").all_inner_texts() == ["LLM", "VLM", "ASR", "CLIP", "OCR", "TTS", "Embedding", "Image generation"]
+    assert shelf.locator("#flt-can .l").all_inner_texts() == ["Images", "Thinking", "Tools"]
+    assert shelf.locator("#flt-size .l").all_inner_texts() == ["Up to 8 GB", "8–24 GB", "Over 24 GB"]
+    assert shelf.locator("#flt-context .l").all_inner_texts() == ["32K+", "128K+", "256K+"]
+    assert shelf.locator("#flt-status .l").all_inner_texts() == ["Loadable", "No runtime", "New", "Not connected"]
+    assert shelf.locator("#flt-pi .l").all_inner_texts() == ["In Pi", "Not in Pi"]
+    assert shelf.locator("#flt-runtime .l").all_inner_texts() == ["fake"]
+    assert shelf.locator("#flt-folder .l").all_inner_texts() == setup_folders(shelf)
+    opener.click()
+    expect(panel).to_be_hidden()
+    assert shelf.locator("#filter").count() == 0  # the old row of runtimes
+
+
+def setup_folders(page):
+    return page.evaluate("fetch('/api/overview').then(r => r.json()).then(d => d.modelDirectories.map(f => f.path))")
+
+
+def test_a_type_narrows_the_cards_and_a_second_one_widens_them(typed):
+    asr = choice(typed, "type", "asr")
+    asr.click()
+    assert titles(typed) == ["Wren 2B"]
+    expect(asr).to_have_attribute("aria-pressed", "true")
+    expect(asr).to_be_focused()
+    expect(typed.locator("#filtersButton")).to_have_text("Filters · 1")
+    expect(typed.locator("#others")).to_be_hidden()
+    choice(typed, "type", "llm").click()
+    assert titles(typed) == ["Elm 7B", "Oak 3B", "Wren 2B"]
+    expect(typed.locator("#filtersButton")).to_have_text("Filters · 2")
+    asr.click()
+    assert titles(typed) == ["Elm 7B", "Oak 3B"]
+    expect(asr).to_have_attribute("aria-pressed", "false")
+
+
+def test_rows_narrow_each_other(typed):
+    choice(typed, "type", "vlm").click()
+    assert titles(typed) == ["Wren 1B", "Wren 10B"]
+    choice(typed, "size", "medium").click()
+    assert titles(typed) == ["Wren 10B"]
+    choice(typed, "size", "small").click()
+    assert titles(typed) == ["Wren 1B", "Wren 10B"]
+    choice(typed, "pi", "yes").click()
+    assert titles(typed) == ["Wren 1B"]
+
+
+def test_can_do_needs_everything_pressed(typed):
+    choice(typed, "can", "thinking").click()
+    assert titles(typed) == ["Oak 3B", "Wren 1B"]
+    choice(typed, "can", "tools").click()
+    assert titles(typed) == ["Oak 3B", "Wren 1B"]
+    choice(typed, "can", "images").click()
+    assert titles(typed) == ["Wren 1B"]
+    choice(typed, "can", "thinking").click()
+    choice(typed, "can", "images").click()
+    assert titles(typed) == ["Elm 7B", "Oak 3B", "Wren 1B", "Wren 10B"]
+
+
+def test_sizes_status_and_pi(typed):
+    choice(typed, "size", "large").click()
+    assert titles(typed) == ["Oak 3B"]
+    choice(typed, "size", "large").click()
+    choice(typed, "status", "new").click()
+    assert titles(typed) == ["Elm 7B"]
+    choice(typed, "status", "new").click()
+    choice(typed, "pi", "no").click()
+    assert titles(typed) == ["Elm 7B", "Oak 3B", "Wren 2B", "Wren 10B"]
+
+
+def test_each_choice_says_how_many_it_would_show(typed):
+    assert counts(typed, "type") == {"llm": "2", "vlm": "2", "asr": "1", "clip": "(0)", "ocr": "(0)", "tts": "1", "embedding": "(0)", "image": "(0)"}
+    assert counts(typed, "size") == {"small": "4", "medium": "1", "large": "1"}  # the voices are small too
+    assert counts(typed, "can") == {"images": "1", "thinking": "2", "tools": "4"}
+    assert counts(typed, "status") == {"loadable": "5", "none": "1", "new": "1", "away": "(0)"}
+    assert counts(typed, "pi") == {"yes": "1", "no": "4"}
+    assert counts(typed, "runtime") == {"fake": "5"}
+    choice(typed, "size", "small").click()
+    assert counts(typed, "type") == {"llm": "1", "vlm": "1", "asr": "1", "clip": "(0)", "ocr": "(0)", "tts": "1", "embedding": "(0)", "image": "(0)"}
+    assert counts(typed, "size") == {"small": "4", "medium": "1", "large": "1"}  # its own row doesn't narrow it
+    choice(typed, "type", "vlm").click()
+    assert counts(typed, "size") == {"small": "1", "medium": "1", "large": "(0)"}
+    choice(typed, "can", "thinking").click()
+    assert counts(typed, "can") == {"images": "1", "thinking": "1", "tools": "1"}  # what is left with that one pressed as well
+    typed.locator("#search").fill("zebra")
+    assert counts(typed, "pi") == {"yes": "(0)", "no": "(0)"}
+
+
+def test_a_pressed_choice_that_shows_nothing_can_be_released(typed, web):
+    asr = choice(typed, "type", "asr")
+    asr.click()
+    change(web, lambda d: d["models"]["wren-2b"].update(type="llm"))
+    expect(typed.locator("#cards")).to_have_text("No model matches.")
+    expect(asr).to_be_enabled()
+    expect(asr.locator(".n")).to_have_text("0")
+    asr.click()
+    expect(typed.locator("#cards .card")).to_have_count(5)
+    expect(asr).to_be_disabled()
+
+
+def test_pressed_choices_are_listed_and_can_be_removed_there(typed):
+    choice(typed, "type", "vlm").click()
+    choice(typed, "size", "small").click()
+    active = typed.locator("#active")
+    expect(active).to_be_visible()
+    assert active.locator(".chip").all_inner_texts() == ["VLM ✕", "Up to 8 GB ✕"]
+    typed.locator("#filtersButton").click()
+    expect(typed.locator("#filters")).to_be_hidden()
+    expect(active).to_be_visible()  # also with the rows put away
+    assert titles(typed) == ["Wren 1B"]
+    active.get_by_role("button", name="Remove filter VLM", exact=True).click()
+    assert titles(typed) == ["Elm 7B", "Wren 1B", "Wren 2B"]
+    expect(typed.locator("#filtersButton")).to_have_text("Filters · 1")
+    choice_after = active.locator(".chip")
+    expect(choice_after).to_have_text(["Up to 8 GB ✕"])
+    typed.locator("#clear").click()
+    expect(active).to_be_hidden()
+    expect(typed.locator("#cards .card")).to_have_count(5)
+    expect(typed.locator("#filtersButton")).to_have_text("Filters")
+    expect(typed.locator("#filtersButton")).to_be_focused()
+
+
+def test_what_nothing_opens_follows_the_filters_it_knows(typed):
+    others = typed.locator("#others")
+    expect(others.locator(".card")).to_contain_text("TTS")
+    choice(typed, "type", "tts").click()
+    expect(others.locator(".card")).to_have_count(1)
+    expect(typed.locator("#cards")).to_have_text("")  # nothing about no model matching, right above one that does
+    choice(typed, "size", "small").click()
+    choice(typed, "folder", setup_folders(typed)[0]).click()
+    choice(typed, "status", "none").click()
+    expect(others.locator(".card")).to_have_count(1)
+    choice(typed, "size", "small").click()
+    assert counts(typed, "size")["large"] == "(0)"  # what would show nothing can't be pressed
+    typed.locator("#search").fill("zzz")  # so only something else brings a pressed choice to nothing
+    expect(others).to_be_hidden()
+    expect(typed.locator("#cards")).to_have_text("No model matches.")
+    typed.locator("#search").fill("")
+    typed.locator("#clear").click()
+    choice(typed, "status", "none").click()
+    expect(others.locator(".card")).to_have_count(1)
+    expect(typed.locator("#cards .card")).to_have_count(0)
+    choice(typed, "status", "new").click()
+    assert titles(typed) == ["Elm 7B"]
+    expect(others.locator(".card")).to_have_count(1)
+    typed.locator("#clear").click()
+    for row, key in [("pi", "no"), ("can", "tools"), ("runtime", "fake"), ("status", "loadable")]:  # what only a model with a runtime can answer
+        choice(typed, row, key).click()
+        expect(others).to_be_hidden()
+        choice(typed, row, key).click()
+        expect(others).to_be_visible()
+
+
+def test_the_context_row(typed, web):
+    folder = Path(web.app.store.data["modelDirectories"][0])
+    change(web, lambda d: d["runtimes"]["fake"]["opens"].append("*.gguf"))
+    for name, context in [("long", 262144), ("mid", 131072), ("short", 8192)]:
+        gguf(folder / f"{name}.gguf", **MODEL | {"q.context_length": context})
+        os.utime(folder / f"{name}.gguf", (time.time() - 60,) * 2)  # long since arrived
+    wait(lambda: "*.gguf" in web.app.store.data["runtimes"]["fake"]["opens"])
+    web.app.rescan()
+    typed.reload()
+    expect(typed.locator("#cards .card")).to_have_count(8)
+    typed.locator("#filtersButton").click()
+    assert counts(typed, "context") == {"32": "2", "128": "2", "256": "1"}
+    choice(typed, "context", "128").click()
+    assert titles(typed) == ["long", "mid"]
+    choice(typed, "context", "256").click()
+    assert titles(typed) == ["long", "mid"]
+    choice(typed, "context", "128").click()
+    assert titles(typed) == ["long"]
+
+
+def test_a_runtime_that_leaves_the_setup_file_is_no_longer_pressed(typed, web):
+    def add(d):
+        d["runtimes"]["spare"] = d["runtimes"]["fake"] | {"port": free_port(), "opens": ["*.spare"]}
+        d["models"]["wren-2b"]["versions"].append({"name": "Spare", "runtime": "spare", "settings": {}})
+    change(web, add)
+    spare = choice(typed, "runtime", "spare")
+    spare.click()
+    assert titles(typed) == ["Wren 2B"]
+    expect(typed.locator("#active .chip")).to_have_text(["spare ✕"])
+
+    def remove(d):
+        d["models"]["wren-2b"]["versions"].pop()
+        del d["runtimes"]["spare"]
+    change(web, remove)
+    expect(typed.locator("#cards .card")).to_have_count(5)
+    expect(typed.locator("#active")).to_be_hidden()
+    expect(typed.locator("#filtersButton")).to_have_text("Filters")
+    expect(spare).to_have_count(0)
+
+
+def test_a_card_whose_files_differ_in_type(typed, web):
+    change(web, lambda d: d["models"]["wren-2b"].update(title="Wren 1B"))
+    expect(typed.locator("#cards .card")).to_have_count(4)
+    expect(card(typed, "Wren 1B").locator(".marks")).to_have_text("VLM / ASR · images · thinking · in Pi")
+    choice(typed, "type", "asr").click()
+    assert titles(typed) == ["Wren 1B"]
+    card(typed, "Wren 1B").locator(".open").click()  # it opens the file that fits
+    expect(typed.locator("#path")).to_contain_text("wren-2b.fake")
+    typed.locator("#close").click()
+    choice(typed, "type", "asr").click()
+    choice(typed, "type", "vlm").click()
+    assert titles(typed) == ["Wren 1B", "Wren 10B"]
+    choice(typed, "pi", "yes").click()
+    assert titles(typed) == ["Wren 1B"]
+    assert counts(typed, "type")["asr"] == "(0)"  # the file in Pi isn't the one for speech
+
+
+def test_marks_begin_with_the_type(typed, web):
+    expect(card(typed, "Wren 1B").locator(".marks")).to_have_text("VLM · images · thinking · in Pi")
+    expect(card(typed, "Wren 2B").locator(".marks")).to_have_text("ASR")
+    expect(card(typed, "Oak 3B").locator(".marks")).to_have_text("LLM · thinking")
+
+
+def test_a_speech_model_with_a_file_that_hears_does_not_see_images(typed, web):
+    change(web, lambda d: d["models"]["wren-2b"].update(companions={"mmproj": d["models"]["elm-7b"]["file"]}))
+    expect(card(typed, "Wren 1B").locator(".marks")).to_contain_text("images")
+    expect(card(typed, "Wren 2B").locator(".marks")).to_have_text("ASR")
+    assert counts(typed, "can")["images"] == "1"
+
+
+def test_a_speech_model_does_not_think(typed, web):
+    change(web, lambda d: d["models"]["wren-2b"].update(thinking=True))  # as a file without a template is first written down
+    change(web, lambda d: d["models"]["wren-2b"].update(title="Lark 2B"))
+    expect(card(typed, "Lark 2B").locator(".marks")).to_have_text("ASR")
+    assert counts(typed, "can")["thinking"] == "2"
+    choice(typed, "can", "thinking").click()
+    assert titles(typed) == ["Oak 3B", "Wren 1B"]
+
+
+def test_clear_all_keeps_the_keyboard_through_a_change(typed, web):
+    choice(typed, "type", "asr").click()
+    typed.locator("#clear").focus()
+    change(web, lambda d: d["models"]["wren-2b"].update(title="Lark 2B"))
+    expect(card(typed, "Lark 2B")).to_be_visible()
+    expect(typed.locator("#clear")).to_be_focused()
+
+
+def test_the_folder_row_and_what_is_not_connected(typed, web, tmp_path):
+    drive = tmp_path / "drive"
+    drive.mkdir()
+    Path(web.app.store.data["models"]["oak-3b"]["file"]).rename(drive / "oak-3b.fake")
+
+    def moved(d):
+        d["modelDirectories"].append(str(drive))
+        d["models"]["oak-3b"].update(file=f"{drive}/oak-3b.fake")
+    change(web, moved)
+    expect(typed.locator("#found")).to_have_text("5 models in 2 folders")
+    first = setup_folders(typed)[0]
+    assert counts(typed, "folder") == {first: "5", str(drive): "1"}  # with the voices
+    choice(typed, "folder", str(drive)).click()
+    assert titles(typed) == ["Oak 3B"]
+    choice(typed, "folder", first).click()
+    assert titles(typed) == BY_NAME
+    typed.locator("#clear").click()
+    drive.rename(tmp_path / "unplugged")
+    Path(web.app.store.data["models"]["elm-7b"]["file"]).unlink()  # gone, from a folder that is there
+    typed.reload()
+    expect(card(typed, "Oak 3B").locator(".tag")).to_have_text("not connected")
+    typed.locator("#filtersButton").click()
+    assert counts(typed, "status") == {"loadable": "3", "none": "1", "new": "1", "away": "1"}
+    choice(typed, "status", "away").click()
+    assert titles(typed) == ["Oak 3B"]
+    choice(typed, "status", "away").click()
+    choice(typed, "status", "loadable").click()
+    assert titles(typed) == ["Wren 1B", "Wren 2B", "Wren 10B"]
+
+
+def test_choices_stay_through_a_change_but_not_a_reload(typed, web):
+    choice(typed, "type", "asr").click()
+    change(web, lambda d: d["models"]["wren-2b"].update(title="Lark 2B"))
+    expect(card(typed, "Lark 2B")).to_be_visible()
+    assert titles(typed) == ["Lark 2B"]
+    expect(choice(typed, "type", "asr")).to_have_attribute("aria-pressed", "true")
+    expect(typed.locator("#filters")).to_be_visible()
+    typed.reload()
+    expect(typed.locator("#cards .card")).to_have_count(5)
+    expect(typed.locator("#filtersButton")).to_have_text("Filters")
+    expect(typed.locator("#filters")).to_be_hidden()
+
+
+def test_filters_with_favorites_and_search(typed, web):
+    change(web, lambda d: d["models"]["wren-10b"].update(favorite=True))
+    expect(card(typed, "Wren 10B").locator(".fav")).to_be_visible()
+    choice(typed, "type", "vlm").click()
+    typed.locator("#favorites").click()
+    assert titles(typed) == ["Wren 10B"]
+    assert counts(typed, "type") == {"llm": "(0)", "vlm": "1", "asr": "(0)", "clip": "(0)", "ocr": "(0)", "tts": "(0)", "embedding": "(0)", "image": "(0)"}
+    typed.locator("#favorites").click()
+    typed.locator("#search").fill("1b")
+    assert titles(typed) == ["Wren 1B"]
+
+
+def test_the_filters_fit_a_narrow_window(typed):
+    typed.set_viewport_size({"width": 420, "height": 800})
+    expect(typed.locator("#filters")).to_be_visible()
+    choice(typed, "type", "vlm").click()
+    assert typed.evaluate("document.documentElement.scrollWidth") == 420

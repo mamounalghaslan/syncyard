@@ -1,11 +1,12 @@
 // The shelf of the Models page: every model as a card, and below them what no runtime opens.
 import { $, act, api, data, el, keepFocus, openFolders, runtimeClass, several, size, state } from "./app.js"
+import { TYPES, canImages, canThinking, drawFilters, fits, fitsOther, oneRuntime, prepare, pressedCount, runtimesOf } from "./filters.js"
 
 const KEPT = "syncyard.cards" // where the browser keeps the order
-let filter = "", favorites = false // a runtime's name, or every one; only what has a star
+let favorites = false // only what has a star
 let opened = "", open = () => {} // the open model's name, and what opens one: (name, runtime, version)
 
-export const runtimesOf = m => [...new Set([...m.runtimes, ...m.versions.map(v => v.runtime)])]
+export { runtimesOf }
 export const isOn = m => m.name === state.model && ["loading", "running"].includes(state.state)
 
 // A card is one title, which can have several files
@@ -73,9 +74,12 @@ function tag({ files }) {
   return files.some(m => m.new) ? ["new", "new"] : null
 }
 
-const marks = ({ files }) => [
-  files.some(m => m.companions.mmproj || m.versions.some(v => v.told.images)) && "images",
-  files.some(m => m.thinking) && "thinking",
+// The types of a card's files, which are nearly always one
+const types = ({ files }) => Object.keys(TYPES).filter(t => files.some(m => m.type === t)).map(t => TYPES[t]).join(" / ")
+
+const marks = ({ files }) => [types({ files }),
+  files.some(canImages) && "images",
+  files.some(canThinking) && "thinking",
   files.some(m => m.harness.in) && "in Pi"].filter(Boolean).join(" · ")
 
 function drawCard(card) {
@@ -88,8 +92,8 @@ function drawCard(card) {
   title.dataset.key = "model " + card.title
   title.setAttribute("aria-expanded", card.files.some(m => m.name === opened))
   title.onclick = () => {
-    const m = card.files.find(isOn) ?? card.files.find(x => !x.missing && runtimesOf(x).includes(filter)) ?? card.files.find(x => !x.missing) ?? card.files[0]
-    open(m.name, runtimesOf(m).includes(filter) ? filter : undefined)
+    const m = card.files.find(isOn) ?? card.files.find(x => !x.missing && fits(x)) ?? card.files.find(x => !x.missing) ?? card.files[0]
+    open(m.name, runtimesOf(m).includes(oneRuntime()) ? oneRuntime() : undefined)
   }
   head.append(title)
   if (starred(card)) {
@@ -131,6 +135,7 @@ function drawOther(other) {
   box.title = other.folder
   row.append(el("span", other.title), el("span", size(other.size), "tag"))
   box.append(row)
+  if (other.type) box.append(el("div", TYPES[other.type], "marks"))
   return box
 }
 
@@ -160,9 +165,7 @@ export function drawCards(name, go) {
 }
 
 function drawShelf() {
-  if (filter && !data.runtimes[filter]) filter = ""
-  $("filter").replaceChildren(...["", ...Object.keys(data.runtimes)].map(rt =>
-    pressed(el("button", rt || "All"), "filter " + rt, rt === filter, () => { filter = rt; keepFocus(drawShelf) })))
+  prepare()
   $("favorites").setAttribute("aria-pressed", favorites)
   $("family").checked = order.families
   $("sort").replaceChildren(...Object.entries(ways).map(([by, label]) => {
@@ -175,21 +178,24 @@ function drawShelf() {
     return b
   }))
   const q = $("search").value.trim().toLowerCase(), all = cards()
-  const some = all.filter(({ title, files }) => (title + " " + files.map(m => m.name).join(" ")).toLowerCase().includes(q)
-    && (!filter || files.some(m => runtimesOf(m).includes(filter))))
   const liked = card => starred(card) || starredVersions(card).length > 0
-  $("cards").replaceChildren(...sections(arrange(favorites ? some.filter(liked) : some, order.by, order.down)))
-  if (!$("cards").children.length) $("cards").append(el("p", !all.length ? "No models yet." : favorites && !all.some(liked)
+  // What the search and the favorites leave, before the filters: each of their choices says how many of these it would show
+  const found = all.filter(({ title, files }) => (title + " " + files.map(m => m.name).join(" ")).toLowerCase().includes(q) && (!favorites || liked({ title, files })))
+  const loose = favorites ? [] : data.others.filter(o => o.title.toLowerCase().includes(q))
+  const others = loose.filter(fitsOther)
+  $("cards").replaceChildren(...sections(arrange(found.filter(card => card.files.some(fits)), order.by, order.down)))
+  // With a filter pressed, what no runtime opens may be all that fits: then nothing is missing
+  if (!$("cards").children.length && !(pressedCount() && others.length)) $("cards").append(el("p", !all.length ? "No models yet." : favorites && !all.some(liked)
     ? "No favorites yet. Open a model and star it, or one of its versions, to keep it here." : "No model matches.", "dim"))
   if (!data.modelDirectories.length) {
     const b = el("button", "Add a model folder")
     b.onclick = openFolders
     $("cards").append(b)
   }
-  const others = filter || favorites ? [] : data.others.filter(o => o.title.toLowerCase().includes(q))
   $("others").hidden = !others.length
   $("others").replaceChildren(heading("No runtime opens these", others.length), grid(others.map(drawOther)))
   $("found").textContent = `${several(all.length, "model")} in ${several(data.modelDirectories.length, "folder")}`
+  drawFilters(found, loose, () => keepFocus(drawShelf))
 }
 
 // How the check for ratings goes, or when the last one was. Drawn at every look, without the cards.
