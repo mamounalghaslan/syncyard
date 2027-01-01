@@ -34,6 +34,9 @@ Every model is a card. Click one to see its settings and saved versions beside t
 - **Filters** opens the rows that narrow the cards: by type, runtime, what a model can do (images, thinking, tools), size, context, status, folder, and whether it is in Pi. Choices in one row widen each other, except in **Can do**, where a model must do all of them; the rows narrow each other. Each choice says how many cards it would show, and what you have pressed is listed above the cards, where it can be removed.
 - A model's type is one of LLM, VLM, ASR, CLIP, OCR, TTS, Embedding and Image generation. Syncyard reads it from the file's name and folders, then from the README downloaded with it, then from the file that lets it see or hear. If it gets one wrong, set `type` in the setup file.
 - Open a model and press the star beside its name, or beside one of its versions, to keep it among your favorites.
+- A card shows a model's size on disk. Once you have loaded it, it also shows the RAM and the VRAM it held when it last ran. Those include the context and the server's own memory, so together they can be more than the size on disk.
+- **Save** changes the open version, and **Save as new** adds one. A version can be renamed, and deleted unless it is the only one or in use.
+- While a model loads, the bar at the bottom says how much of it has loaded.
 - The rating is the number of likes of the Hugging Face page a model was downloaded from. It is known only for models downloaded with Hugging Face's own tools, and changes only when you press **Refresh ratings**.
 - The button that says how many models and folders there are opens the list of folders. It says which are on another drive and whether that is mounted, and **Refresh** reads them all again at once. Otherwise the page does that every 30 seconds.
 
@@ -126,6 +129,7 @@ Any other runtime can be described without changing code, if it starts with one 
 - `opens` lists file names. A pattern that says more than the ending, such as `"voice-*.gguf"`, keeps those files from runtimes that list only `*.gguf`. It also lets in GGUF files without a chat template, such as speech models, which are otherwise left out.
 - A command with `{folder}` and no `{file}` opens the whole folder as one model.
 - `ready` must answer 200 only once the model is loaded.
+- `progress` is optional: a regular expression with two groups that finds in the server's log how much is loaded and how much there is, such as `"loaded ([\\d.]+)/([\\d.]+) GiB"`. Without it, Syncyard goes by how much of the model's file was read.
 - Each setting becomes a field on the Models page. Left empty, it adds nothing to the command.
 - `context` and `images` have a fixed meaning, because harnesses need to know them.
 
@@ -146,7 +150,7 @@ Each harness is one small piece of code, like [pi.py](src/syncyard/pi.py).
 - Syncyard goes online for one thing only: when you press Refresh ratings, it asks Hugging Face for the likes of the pages your models came from. It sends their names and revisions, and no account.
 - It can be reached from this PC only, and so can the servers it starts with the included descriptions.
 - Only the account that runs Syncyard can use its page. The model servers have no such check, so other accounts on the same PC can send requests to a running model.
-- GPU memory is shown for NVIDIA cards only.
+- GPU memory, also that of a model, is shown for NVIDIA cards only.
 
 ## Develop
 

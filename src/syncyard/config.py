@@ -66,6 +66,13 @@ def _texts(value: object) -> bool:
     return isinstance(value, list) and all(isinstance(item, str) for item in value)
 
 
+def _finds_two(pattern: object) -> bool:
+    try:
+        return isinstance(pattern, str) and re.compile(pattern).groups == 2
+    except (re.error, OverflowError, RecursionError):
+        return False
+
+
 def _setting_problems(at: str, setting: object) -> Iterator[str]:
     if not isinstance(setting, dict):
         yield f"{at}: Must be an object"
@@ -128,6 +135,8 @@ def _runtime_problems(at: str, runtime: object, ports: dict[int, str]) -> Iterat
         yield f'{at}.ready: Must be an address starting with "/"'
     if not isinstance(runtime.get("page", "/"), str) or not runtime.get("page", "/").startswith("/"):
         yield f'{at}.page: Must be an address starting with "/"'
+    if "progress" in runtime and not _finds_two(runtime["progress"]):
+        yield f"{at}.progress: Must be a regular expression with two groups: how much is loaded, and how much there is"
     if not isinstance(runtime.get("pi", {}), dict):
         yield f"{at}.pi: Must be an object"
     if not isinstance(runtime.get("settings"), dict):

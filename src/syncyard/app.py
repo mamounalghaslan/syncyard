@@ -13,12 +13,14 @@ from pathlib import Path
 
 from . import kinds
 from . import scan as scanner
-from .command import CommandError, build, errors, home
+from .command import CommandError, build, errors, home, progress_pattern
 from .config import Broken, Store
+from .memory import Memory, Renamed
 from .pi import Entry, HarnessError, Pi, Wanted, chosen
 from .ratings import HUB, Ratings
 from . import theme
-from .runner import Runner, RunnerError, Unit, find_program, gpu_memory, listeners, listening, ready, served_efforts, served_name, soon_served_name
+from .runner import (Runner, RunnerError, Unit, file_read, find_program, gpu_memory, listeners, listening, processes, ram, ready, served_efforts,
+                     served_name, share, soon_served_name, vram)
 
 GPU_EVERY = 2  # seconds between looks at the GPU
 PORTS_EVERY = 2  # seconds between looks for servers on other ports
@@ -32,6 +34,8 @@ class App:
     def __init__(self, store: Store, runner: Runner, page: bool = True, hub: str = HUB, theme: Path | None = None):
         self.store, self.runner = store, runner
         self.ratings = Ratings(store.state / "ratings.json", hub)
+        self.memory = Memory(store.state / "memory.json")
+        self._renamed = Renamed(store.state / "running.json")
         self.page = page  # whether Syncyard serves its own page
         self.theme = theme  # the file with the colours it follows
         self._starting = threading.Lock()  # held while a start is being handled, so a second one is refused
@@ -39,6 +43,7 @@ class App:
         self._run: Unit | None = None  # the run being followed
         self._ready = ""  # the ID of the run that has finished loading
         self._exited: Unit | None = None  # a run that ended before it was ready
+        self._loaded: tuple[str, float] = ("", 0)  # the run that loads, and the largest share seen of it
         self._notice: str | None = None
         self._scan = scanner.Scan([], 0, 0)
         self._gpu: tuple[float, tuple[int, int] | None] = (-GPU_EVERY, None)
@@ -118,12 +123,14 @@ class App:
                           "didn't start it. Stop it where you started it, then try again.")
         self._notice = self._exited = self._run = None
         if unit.state != "off":
+            self._measure(unit, last=True)
             self.runner.stop()
         invocation = self.runner.start(command, model, version, saved["runtime"])
         self._run = Unit("on", model, version, saved["runtime"], command.port, command.digest, time.time(), invocation)
 
     def stop(self) -> None:
         with self._turn:
+            self._measure(self.runner.status(), last=True)
             self._notice = self._exited = self._run = None
             self.runner.stop()
 
@@ -138,6 +145,7 @@ class App:
                 self._run = unit
                 if not self._is_ready(unit) and ready(unit.port, self._ready_address(unit)):
                     self._finish(unit)
+                    self._measure(unit)
             elif unit.state == "off" and self._run:
                 if self._run.invocation != self._ready:
                     self._exited = self._run
@@ -170,10 +178,50 @@ class App:
         except (Refused, Broken, OSError) as e:
             self._notice = f"The model runs, but that couldn't be saved. {e}"
 
+    def _measure(self, unit: Unit, last: bool = False) -> None:
+        """Remember what a model that is ready holds in memory. Trouble with that never keeps one from starting or stopping."""
+        if unit.state != "on" or not self._is_ready(unit):
+            return
+        try:
+            pids = processes(unit.group)
+            held, on_gpu = ram(pids), vram(pids)
+            # The next model has the same unit: what was read belongs to this run only if it is still there
+            if held and self.runner.status().invocation == unit.invocation:
+                version = self._running_version(unit, self.store.data)
+                self.memory.note(unit.model, version["name"] if version else unit.version, unit.runtime, unit.invocation, held, on_gpu, last)
+        except (OSError, ValueError):
+            pass
+
+    def _progress(self, unit: Unit, data: dict) -> float | None:
+        """How much of a model has loaded, if that can be told. It never goes back, and only an answer means all of it."""
+        try:
+            described = data["runtimes"].get(unit.runtime)
+            if described and (pattern := progress_pattern(unit.runtime, described)):
+                seen = share(pattern, self.runner.log(unit.invocation, 50))
+            else:
+                size = self._disk(data, unit.model)
+                seen = file_read(processes(unit.group)) / size if size else None
+        except (OSError, ValueError):
+            seen = None
+        run, most = self._loaded
+        if seen is None:
+            return most if run == unit.invocation else None
+        self._loaded = unit.invocation, max(0, min(seen, 0.99), most if run == unit.invocation else 0)
+        return self._loaded[1]
+
+    def _disk(self, data: dict, model: str) -> int:
+        """The size of a model on disk, with all its parts."""
+        if model not in data["models"]:
+            return 0
+        place = scanner.real(data["models"][model]["file"])
+        seen = next((m.size for m in self._scan.models if scanner.real(m.file) == place), 0)
+        return seen or self._size(self._path(data, model)) or 0
+
     def _running_version(self, unit: Unit, data: dict) -> dict | None:
         """The saved version that runs, also after it was renamed."""
         versions = data["models"].get(unit.model, {}).get("versions", [])
-        return next((v for v in versions if v["name"] == unit.version), None) or next(
+        name = self._renamed.name(unit.invocation, unit.version)
+        return next((v for v in versions if v["name"] == name), None) or next(
             (v for v in versions if self._digest(data, unit.model, v) == unit.digest), None)
 
     @staticmethod
@@ -219,7 +267,7 @@ class App:
     def state(self, gpu: bool = True) -> dict:
         data, unit = self.store.data, self.runner.status()
         shown = {"state": "off", "model": "", "title": "", "version": "", "runtime": "", "port": 0, "page": "/", "since": 0,
-                 "older": False, "canRestart": False, "log": [], "context": 0, "frontend": self.page}
+                 "older": False, "canRestart": False, "log": [], "context": 0, "progress": None, "frontend": self.page}
         run = unit if unit.state != "off" else self._exited
         if run:
             version = self._running_version(run, data)
@@ -230,19 +278,22 @@ class App:
             # An edited version doesn't say what the server was started with
             if not older and "context" not in (told := self._told(data, run.model, version))["guessed"]:
                 shown["context"] = told["context"]
-            shown |= {"state": "running" if self._is_ready(unit) else "loading", "older": older, "canRestart": older and bool(version)}
+            loads = not self._is_ready(unit)
+            shown |= {"state": "loading" if loads else "running", "older": older, "canRestart": older and bool(version) and not loads,
+                      "progress": self._progress(unit, data) if loads else None}
         elif run:
             shown |= {"state": "failed", "log": self.runner.log(run.invocation), "canRestart": bool(version)}
         elif outside := self._outside(unit) or self._elsewhere(unit):
             shown |= {"state": "outside", "title": outside["model"]} | outside
         shown["page"] = data["runtimes"].get(shown["runtime"], {}).get("page", "/")
-        memory = self._gpu_memory() if gpu else None
+        memory = self._gpu_memory(unit) if gpu else None
         return shown | {"gpu": {"used": memory[0], "total": memory[1]} if memory else None, "notice": self._notice, "theme": theme.stamp(self.theme),
                         "configError": self.store.error, "canRestore": self.store.restorable, "ratings": self.ratings.progress(), "revision": self._current_revision()}
 
-    def _gpu_memory(self) -> tuple[int, int] | None:
+    def _gpu_memory(self, unit: Unit) -> tuple[int, int] | None:
         if time.monotonic() - self._gpu[0] >= GPU_EVERY:
             self._gpu = (time.monotonic(), gpu_memory())
+            self._measure(unit)
         return self._gpu[1]
 
     def _current_revision(self) -> int:
@@ -255,11 +306,11 @@ class App:
         file = self.pi.file
         with self._revision_lock:
             programs = [find_program(home(r["command"][0])) for r in self.store.data["runtimes"].values()]
-            ratings = self.ratings.models
-            shown = (programs, id(self.store.data), self.store.error, id(self._scan), id(ratings), stamp(file), stamp(file.with_name("settings.json")))
+            ratings, memory = self.ratings.models, self.memory.models
+            shown = (programs, id(self.store.data), self.store.error, id(self._scan), id(ratings), id(memory), stamp(file), stamp(file.with_name("settings.json")))
             if shown != self._shown:
                 # Keep what was compared, so its id can't be given to something new
-                self._shown, self._kept = shown, (self.store.data, self._scan, ratings)
+                self._shown, self._kept = shown, (self.store.data, self._scan, ratings, memory)
                 self._revision += 1
             return self._revision
 
@@ -278,7 +329,7 @@ class App:
             entries, error = [], str(e)
         linked = data["harnesses"].get("pi", {}).get("models", [])
         by_name = {name: e for name in data["models"] if (e := self._chosen(data, entries, name))}
-        models, ratings = [], self.ratings.models
+        models, ratings, memory = [], self.ratings.models, self.memory.models
         for name, entry, folder in self._cards(data):
             size, seen = self._size(self._path(data, name)), found.get(scanner.real(entry["file"]))
             versions = [{"extraArguments": [], "favorite": False} | v | {"told": self._told(data, name, v)} for v in entry["versions"]]
@@ -289,6 +340,7 @@ class App:
                 "family": family.parts[0] if (family := scanner.below(entry["file"], folder)) and len(family.parts) > 1 else "",
                 "size": seen.size if seen else size or 0, "favorite": entry.get("favorite", False),
                 "rating": {key: ratings[name][key] for key in ("page", "likes")} if name in ratings else None,
+                "memory": {key: memory[name][key] for key in ("ram", "vram", "version", "runtime", "measured")} if name in memory else None,
                 "new": "current" not in entry, "thinking": entry.get("thinking", False), "companions": entry.get("companions", {}),
                 "type": kind, "context": seen.context if seen and type(seen.context) is int else None,
                 "tools": bool(seen and seen.tools) and kind in ("llm", "vlm"),  # only a model that chats calls them
@@ -351,16 +403,22 @@ class App:
         good = {k: v for k, v in settings.items() if k not in problems}
         return {"command": build(data, model, runtime, good, [] if "extraArguments" in problems else arguments).argv, "errors": problems}
 
+    def _given(self, data: dict, model: str, runtime: str, settings: dict, arguments: list[str]) -> dict:
+        """The settings without the empty ones, if they make a command."""
+        self._runtime(runtime, data)
+        settings = {k: v for k, v in settings.items() if v != "" and v is not None}
+        try:
+            build(data, model, runtime, settings, arguments)
+        except CommandError as e:
+            raise Refused(str(e)) from None
+        return settings
+
     def save_version(self, model: str, name: str, runtime: str, settings: dict, extra: str) -> str:
+        """Save settings as a new version."""
         arguments = self._split(extra)
         with self._edit() as data:
             entry = self._model(model, data)
-            self._runtime(runtime, data)
-            settings = {k: v for k, v in settings.items() if v != "" and v is not None}
-            try:
-                build(data, model, runtime, settings, arguments)
-            except CommandError as e:
-                raise Refused(str(e)) from None
+            settings = self._given(data, model, runtime, settings, arguments)
             taken, name, n = {v["name"].casefold() for v in entry["versions"]}, name.strip(), len(entry["versions"]) + 1
             if not name:
                 while f"version {n}" in taken:
@@ -369,11 +427,40 @@ class App:
             entry["versions"].append({"name": name, "runtime": runtime, "settings": settings, "extraArguments": arguments})
         return name
 
-    def rename_version(self, model: str, old: str, new: str) -> None:
+    def update_version(self, model: str, name: str, runtime: str, settings: dict, extra: str) -> None:
+        """Change a version in place. A server that runs with it isn't touched."""
+        arguments = self._split(extra)
         with self._edit() as data:
-            self._version(model, old, data)["name"] = new.strip()
-            if data["models"][model].get("current") == old:
-                data["models"][model]["current"] = new.strip()
+            version = self._version(model, name, data)
+            settings = self._given(data, model, runtime, settings, arguments)
+            if version["runtime"] != runtime:
+                raise Refused(f"{name} is for {version['runtime']}, not for {runtime}. Save these settings as a new version.")
+            version["settings"], version["extraArguments"] = settings, arguments
+
+    def delete_version(self, model: str, name: str) -> None:
+        with self._turn, self._edit() as data:  # so that it isn't started meanwhile
+            entry, version, unit = self._model(model, data), self._version(model, name, data), self.runner.status()
+            if len(entry["versions"]) == 1:
+                raise Refused(f"{name} is the only version of this model, and a model needs one.")
+            if unit.state == "on" and unit.model == model and self._running_version(unit, data) is version:
+                raise Refused(f"{name} is in use. Unload it first, then delete it.")
+            entry["versions"].remove(version)
+            if entry.get("current") == name:
+                entry["current"] = entry["versions"][-1]["name"]
+
+    def rename_version(self, model: str, old: str, new: str) -> None:
+        with self._turn:  # so that it isn't started meanwhile
+            unit = self.runner.status()
+            run = unit if unit.state != "off" else self._exited
+            with self._edit() as data:
+                version = self._version(model, old, data)
+                runs = run and run.model == model and self._running_version(run, data) is version
+                version["name"] = new.strip()
+                if data["models"][model].get("current") == old:
+                    data["models"][model]["current"] = new.strip()
+            if runs:
+                self._renamed.note(run.invocation, new.strip())
+        self.memory.renamed(model, old, new.strip())
 
     def set_favorite(self, model: str, version: str, favorite: bool) -> None:
         """Star a version or, without one, the model: every file that is shown under its title."""
@@ -637,6 +724,10 @@ class App:
     def _untouched(data: dict, model: str) -> bool:
         """Whether an entry is as a scan made it: only the starting settings, never run, no star, and linked to no harness."""
         entry = data["models"][model]
+        first = entry["versions"][0]
+        made = scanner.starting(data, model, first["runtime"], scanner.own_context(Path(home(entry["file"]))))
+        if (first["settings"], first.get("extraArguments", [])) != (made["settings"], made["extraArguments"]):
+            return False
         linked = any(model in (harness.get("models") or []) for harness in data["harnesses"].values() if isinstance(harness, dict))
         starred = any(item.get("favorite") for item in (entry, *entry["versions"]))
         return [version["name"] for version in entry["versions"]] == [scanner.STARTING] and "current" not in entry and not linked and not starred

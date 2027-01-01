@@ -3,9 +3,11 @@ import base64
 import http.client
 import json
 import os
+import re
 import shutil
 import socket
 import subprocess
+from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -32,6 +34,7 @@ class Unit:
     digest: str = ""
     since: float = 0
     invocation: str = ""
+    group: str = ""  # the control group its processes are in
 
 
 def find_program(name: str) -> str | None:
@@ -74,7 +77,7 @@ class Runner:
         _systemctl("reset-failed", self.unit)
 
     def status(self) -> Unit:
-        shown = _systemctl("show", self.unit, "--timestamp=unix", "-p", "ActiveState,Environment,InvocationID,ExecMainStartTimestamp").stdout
+        shown = _systemctl("show", self.unit, "--timestamp=unix", "-p", "ActiveState,Environment,InvocationID,ExecMainStartTimestamp,ControlGroup").stdout
         facts = dict(line.split("=", 1) for line in shown.splitlines() if "=" in line)
         active = facts.get("ActiveState", "inactive")
         if active == "inactive":
@@ -82,7 +85,8 @@ class Runner:
         packed = next((part[13:] for part in facts.get("Environment", "").split() if part.startswith("SYNCYARD_RUN=")), "")
         about = json.loads(base64.urlsafe_b64decode(packed)) if packed else {}
         since = facts.get("ExecMainStartTimestamp", "").removeprefix("@")
-        return Unit("failed" if active == "failed" else "on", since=float(since or 0), invocation=facts.get("InvocationID", ""), **about)
+        return Unit("failed" if active == "failed" else "on", since=float(since or 0), invocation=facts.get("InvocationID", ""),
+                    group=facts.get("ControlGroup", ""), **about)
 
     def log(self, invocation: str, lines: int = 20) -> list[str]:
         if not invocation:
@@ -188,6 +192,60 @@ def served_efforts(port: int, name: str) -> tuple[str, ...] | None:
         return tuple(e for e in row["reasoning"]["supported_efforts"] if e in EFFORT_NAMES) or None
     except (TypeError, ValueError, LookupError, StopIteration):
         return None
+
+
+def processes(group: str, root: Path = Path("/sys/fs/cgroup")) -> list[int]:
+    """The processes of a control group. Without one there are none: the top folder holds every process of the PC."""
+    try:
+        return [int(line) for line in (root / group.lstrip("/") / "cgroup.procs").read_text().split()] if group.strip("/") else []
+    except (OSError, ValueError):
+        return []
+
+
+def _facts(pids: list[int], file: str, proc: Path) -> Iterator[dict[str, int]]:
+    """The first number of each line of a file about each process. One that has ended is skipped."""
+    for pid in pids:
+        try:
+            lines = (proc / str(pid) / file).read_text(errors="replace").splitlines()
+        except OSError:
+            continue
+        words = [line.replace(":", " ").split() for line in lines]
+        yield {w[0]: int(w[1]) for w in words if len(w) > 1 and w[1].isdecimal()}
+
+
+def ram(pids: list[int], proc: Path = Path("/proc")) -> int:
+    """Bytes of RAM these processes hold, with the parts of files they have in it."""
+    return 1024 * sum(facts.get(key, 0) for facts in _facts(pids, "status", proc) for key in ("RssAnon", "RssFile", "RssShmem"))
+
+
+def file_read(pids: list[int], proc: Path = Path("/proc")) -> int:
+    """Bytes these processes have read from files: into memory of their own, or as parts of files that they hold in RAM."""
+    return max(1024 * sum(facts.get("RssFile", 0) for facts in _facts(pids, "status", proc)),
+               sum(facts.get("rchar", 0) for facts in _facts(pids, "io", proc)))
+
+
+def vram(pids: list[int]) -> int | None:
+    """Bytes of GPU memory these processes hold, over all cards, or None if that can't be told."""
+    if not pids:
+        return None
+    try:
+        done = subprocess.run(["nvidia-smi", "--query-compute-apps=pid,used_memory", "--format=csv,noheader,nounits"],
+                              capture_output=True, text=True, timeout=5)
+        rows = [line.split(",") for line in done.stdout.splitlines()]
+        return None if done.returncode else 2**20 * sum(int(row[1]) for row in rows if int(row[0]) in pids)
+    except (OSError, ValueError, IndexError, subprocess.TimeoutExpired):
+        return None
+
+
+def share(pattern: str, lines: list[str]) -> float | None:
+    """How much is done, by the last line that says so. The pattern finds the amount done and the whole."""
+    for line in reversed(lines):
+        if found := re.search(pattern, line):
+            try:
+                return float(found[1]) / float(found[2])
+            except (TypeError, ValueError, ZeroDivisionError):
+                return None
+    return None
 
 
 def gpu_memory() -> tuple[int, int] | None:

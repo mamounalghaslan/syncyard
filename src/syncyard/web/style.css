@@ -33,8 +33,9 @@ footer { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 28px; pad
 #nowName { background: none; border: 0; padding: 0; font-size: 16px; font-weight: 700; text-align: left; overflow-wrap: anywhere; }
 #nowName:disabled { opacity: 1; } #nowName:hover:not(:disabled) { text-decoration: underline; }
 .vram { width: 230px; }
-.vram div { height: 7px; background: var(--raised); border-radius: 4px; overflow: hidden; }
-.vram i { display: block; height: 100%; background: var(--accent); transition: width .5s; }
+.bar { height: 7px; background: var(--raised); border-radius: 4px; overflow: hidden; }
+#loadBar { width: min(320px, 100%); margin-top: 5px; }
+.bar i { display: block; height: 100%; background: var(--accent); transition: width .5s; }
 .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
 
 main { flex: 1; min-height: 0; display: grid; grid-template-columns: 310px minmax(0, 1fr) 300px; }
@@ -65,7 +66,7 @@ input, select { background: var(--panel); border: 1px solid var(--line); border-
 .group { display: flex; flex-direction: column; gap: 8px; }
 pre { margin: 0; padding: 12px; background: var(--panel); border: 1px solid var(--line); border-radius: 4px; overflow-x: auto; font: 12px/1.6 var(--font); color: var(--dim); }
 .act { position: sticky; bottom: -16px; margin: auto -20px -16px; padding: 12px 20px; background: var(--bg); border-top: 1px solid var(--line); }
-.act input { flex: 1 1 180px; width: auto; }
+.act .end { margin-left: auto; }
 
 /* the Models page */
 #modelsPage { display: flex; }
@@ -105,7 +106,7 @@ pre { margin: 0; padding: 12px; background: var(--panel); border: 1px solid var(
 .fav { flex: none; font-size: 16px; line-height: 21px; }
 .favv { position: relative; z-index: 1; align-self: flex-start; max-width: 100%; background: none; border: 0; padding: 0; font-size: 12px; text-align: left; overflow-wrap: anywhere; }
 .favv:hover { text-decoration: underline; } .favv i { color: var(--accent); font-style: normal; }
-.sizes { display: flex; flex-wrap: wrap; gap: 0 14px; font-size: 12px; }
+.sizes { display: flex; flex-wrap: wrap; gap: 0 14px; font-size: 12px; } .sizes .dim span { white-space: nowrap; }
 .marks { margin-top: auto; min-height: 17px; font-size: 11.5px; color: var(--dim); } .heart { flex: none; }
 #rating { margin-top: 3px; font-size: 12px; overflow-wrap: anywhere; } #rating a { color: inherit; }
 .card.other { background: none; border-style: dashed; color: var(--dim); overflow-wrap: anywhere; } .card.other:hover { border-color: var(--line); } .card.other .tag { color: var(--dim); }

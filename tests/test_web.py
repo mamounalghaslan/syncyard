@@ -123,6 +123,9 @@ def test_every_action_is_reachable(web, tmp_path):
     common = {"model": "a", "runtime": "fake", "settings": {"context": 4096}, "extra": ""}
     assert json.loads(post(web, "/api/preview", common).text)["errors"] == {}
     assert json.loads(post(web, "/api/versions", common | {"name": "Big"}).text) == {"name": "Big"}
+    assert post(web, "/api/versions/update", common | {"name": "Big"}).status == 200
+    assert json.loads(post(web, "/api/versions", common | {"name": "Short-lived"}).text) == {"name": "Short-lived"}
+    assert post(web, "/api/versions/delete", {"model": "a", "name": "Short-lived"}).status == 200
     assert post(web, "/api/versions/rename", {"model": "a", "old": "Big", "new": "Large"}).status == 200
     port = web.app.store.data["runtimes"]["fake"]["port"]
     assert post(web, "/api/runtimes", {"name": "fake", "program": "x", "port": port}).status == 200

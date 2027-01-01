@@ -1,5 +1,5 @@
 // The open card of the Models page: the settings of one model, its versions, and what a harness knows about it.
-import { $, act, api, askText, data, difference, el, focusOn, keepFocus, leave, quote, refresh, register, runtimeClass, setPage, size, state } from "./app.js"
+import { $, act, api, ask, askText, data, difference, el, focusOn, keepFocus, leave, quote, refresh, register, runtimeClass, setPage, size, state } from "./app.js"
 import { cardOf, drawCards, drawChecked, gone, hearts, isOn, pressed, runtimesOf, star } from "./cards.js"
 
 const EXTRA = "extraArguments"
@@ -7,6 +7,7 @@ let name = "", runtime = "", version = "" // what is open, if anything; without 
 let form = {} // what is in the fields, as text
 let base = {} // what it was before anyone typed
 let errors = {}, command = []
+let orphaned = "" // the version that what is typed belonged to, if it went away meanwhile: no other one may get it
 let drawn = "" // what the fields were built from
 
 const model = () => data.models.find(m => m.name === name)
@@ -41,11 +42,12 @@ function typed() {
 const changes = () => name && model() ? compare(values(open()), form) : []
 const dirty = () => changes().map(([, line]) => line)
 
-function blocked() {
-  const wrong = Object.keys(errors).filter(k => errors[k]), wanted = $("name").value.trim()
-  if (wrong.length) return "Fix first: " + wrong.map(label).join(", ")
-  return model().versions.some(v => v.name.toLowerCase() === wanted.toLowerCase()) ? `There is already a version called "${wanted}"` : ""
+function wrong() {
+  const found = Object.keys(errors).filter(k => errors[k])
+  return found.length ? "Fix first: " + found.map(label).join(", ") : ""
 }
+
+const blocked = () => orphaned ? `"${orphaned}" was renamed or deleted meanwhile. Save your changes as new, or undo them.` : wrong()
 
 // While something is being saved or started, pressing again does nothing
 let busy = false
@@ -57,17 +59,41 @@ async function once(action) {
   try { return await action() } finally { busy = false; mark() }
 }
 
+const taken = wanted => model().versions.some(v => v.name.toLowerCase() === wanted.toLowerCase())
+
+// Without a version for this runtime there is nothing to change in place
 const saveNow = () => act(async () => {
-  version = (await api("versions", { ...typed(), name: $("name").value })).name
+  if (versions().length) await api("versions/update", { ...typed(), name: open().name })
+  else version = (await api("versions", { ...typed(), name: "" })).name
   await refresh()
   undo()
 })
 const save = () => once(saveNow)
 
+const saveNew = () => once(() => askText("Save as a new version", "Save", "", async wanted => {
+  if (taken(wanted)) throw new Error(`There is already a version called "${wanted}".`)
+  version = (await api("versions", { ...typed(), name: wanted })).name
+  await refresh()
+  undo()
+}, "Give it a name, or leave it empty to get one such as Version 2."))
+
+async function remove() {
+  const gone = open().name, lost = dirty()
+  const text = "Its settings are gone for good. The model's file stays." + (lost.length ? "\n\nThese unsaved changes go too:\n" + lost.join("\n") : "")
+  if (await ask(`Delete ${gone}?`, text, [["delete", "Delete", "danger"], ["stay", "Cancel"]]) !== "delete") return
+  await act(async () => {
+    await api("versions/delete", { model: name, name: gone })
+    undo() // what was typed belonged to it
+    version = ""
+    await refresh()
+    undo()
+  })
+}
+
 function undo() {
+  orphaned = ""
   base = values(open())
   form = { ...base }
-  $("name").value = ""
   draw()
 }
 
@@ -121,11 +147,16 @@ function draw() {
 function drawAll() {
   drawCards(name, pick)
   if (!name) return
-  if (versions().length && open().name !== version) version = open().name
   // What was typed stays; everything else follows the setup file
   const typing = compare(base, form).map(([k]) => [k, form[k]])
-  base = values(open())
-  form = { ...base, ...Object.fromEntries(typing) }
+  if (version && open()?.name !== version) {
+    if (typing.length) orphaned ||= version
+    version = open()?.name ?? ""
+  }
+  if (!orphaned) {
+    base = values(open())
+    form = { ...base, ...Object.fromEntries(typing) }
+  }
   $("title").textContent = model().title
   $("path").textContent = model().file
   drawRating(model().rating)
@@ -251,7 +282,10 @@ function mark() {
     input.setAttribute("aria-invalid", !!errors[k])
     $("e-" + k).textContent = errors[k] ?? ""
   }
-  $("name").hidden = !unsaved()
+  const inUse = isOn(model()) && state.version === open()?.name, only = model().versions.length < 2
+  $("delete").disabled = busy || !versions().length || only || inUse
+  $("delete").title = inUse ? "Unload it first" : only ? "A model needs at least one version" : ""
+  $("saveNew").disabled = busy || !!wrong()
   $("undo").disabled = !changed.length
   $("save").disabled = busy || !unsaved() || !!why
   $("cmd").textContent = written(command)
@@ -269,9 +303,10 @@ document.addEventListener("keydown", e => {
   e.preventDefault() // or it would also close the question that this may ask
   leave(closeModel)
 })
-$("name").oninput = mark
 $("undo").onclick = undo
 $("save").onclick = save
+$("saveNew").onclick = saveNew
+$("delete").onclick = () => once(remove)
 $("start").onclick = () => once(async () => {
   if (current()) return act(() => api("stop", {}))
   if (unsaved() && !await saveNow()) return false
@@ -281,11 +316,13 @@ $("rename").onclick = async () => {
   const old = open().name
   await askText("Rename this version", "Rename", old, async wanted => {
     if (!wanted) throw new Error("Type a name.")
-    if (model().versions.some(v => v.name !== old && v.name.toLowerCase() === wanted.toLowerCase())) throw new Error("Another version already has that name.")
+    if (wanted.toLowerCase() !== old.toLowerCase() && taken(wanted)) throw new Error("Another version already has that name.")
     await api("versions/rename", { model: name, old, new: wanted })
     version = wanted
+    if (orphaned === old) orphaned = "" // a look that came first saw only that the old name was gone
   })
-  refresh()
+  await refresh()
+  draw()
 }
 
 register("models", { draw, look: drawChecked, dirty, blocked, save, undo })

@@ -29,6 +29,8 @@ ACTIONS = {
     "/api/rescan": ("rescan", {}),
     "/api/preview": ("preview", {"model": TEXT, "runtime": TEXT, "settings": dict, "extra": TEXT}),
     "/api/versions": ("save_version", {"model": TEXT, "name": TEXT, "runtime": TEXT, "settings": dict, "extra": TEXT}),
+    "/api/versions/update": ("update_version", {"model": TEXT, "name": TEXT, "runtime": TEXT, "settings": dict, "extra": TEXT}),
+    "/api/versions/delete": ("delete_version", {"model": TEXT, "name": TEXT}),
     "/api/versions/rename": ("rename_version", {"model": TEXT, "old": TEXT, "new": TEXT}),
     "/api/favorite": ("set_favorite", {"model": TEXT, "version": TEXT, "favorite": bool}),
     "/api/harness/put": ("harness_put", {"model": TEXT}),

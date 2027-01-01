@@ -8,7 +8,8 @@ import pytest
 from conftest import FAKE_SERVER, free_port, wait
 
 from syncyard.command import build
-from syncyard.runner import Runner, RunnerError, gpu_memory, listeners, listening, ready, served_efforts, served_name
+from syncyard.runner import (Runner, RunnerError, file_read, gpu_memory, listeners, listening, processes, ram, ready, served_efforts,
+                             served_name, share, vram)
 
 
 @pytest.fixture
@@ -181,6 +182,59 @@ def test_gpu_memory(monkeypatch, tmp_path):
     assert gpu_memory() is None
     monkeypatch.setenv("PATH", str(tmp_path / "none"))
     assert gpu_memory() is None
+
+
+def holding(proc: Path, number: int, anonymous: int, file: int, shared: int = 0, read: int = 0) -> None:
+    (proc / str(number)).mkdir(parents=True)
+    (proc / str(number) / "status").write_text(
+        f"Name:\tx\nVmRSS:\t9 kB\nRssAnon:\t  {anonymous} kB\nRssFile:\t  {file} kB\nRssShmem:\t  {shared} kB\nThreads:\t1\n")
+    (proc / str(number) / "io").write_text(f"rchar: {read}\nwchar: 5\nread_bytes: 7\n")
+
+
+def test_the_processes_of_a_unit(runner, config, tmp_path):
+    assert processes("") == []  # no unit runs: never the processes of the whole PC
+    assert processes("/gone") == []
+    (tmp_path / "x").mkdir()
+    (tmp_path / "x" / "cgroup.procs").write_text("12\n34\n")
+    assert processes("/x", tmp_path) == [12, 34]
+    assert runner.status().group == ""
+    runner.start(build(config, "a", "fake", {}, []), "a", "First", "fake")
+    assert len(wait(lambda: processes(runner.status().group))) == 1
+
+
+def test_ram_of_processes(tmp_path):
+    holding(tmp_path, 1, 100, 20, 3)
+    holding(tmp_path, 2, 1000, 0)
+    assert ram([1, 2, 3], tmp_path) == 1123 * 1024  # the third has ended
+    assert ram([], tmp_path) == 0
+
+
+def test_how_much_of_a_file_was_read(tmp_path):
+    holding(tmp_path, 1, 9000, 20, read=100)
+    holding(tmp_path, 2, 9000, 10, read=200)
+    assert file_read([1, 2, 3], tmp_path) == 30 * 1024
+    holding(tmp_path, 4, 0, 0, read=10**9)
+    assert file_read([1, 2, 4], tmp_path) == 10**9 + 300
+
+
+def test_vram_of_processes(monkeypatch, tmp_path):
+    tool = tmp_path / "nvidia-smi"
+    tool.write_text("#!/bin/sh\necho '11, 100'\necho '12, 7'\necho '11, 20'\n")  # once for each card
+    tool.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tmp_path}:/usr/bin:/bin")
+    assert vram([11, 13]) == 120 * 2**20 and vram([13]) == 0 and vram([]) is None
+    for answer in ("echo '11, [N/A]'", "echo 'No devices were found'", "exit 9"):
+        tool.write_text(f"#!/bin/sh\n{answer}\n")
+        assert vram([11]) is None
+    monkeypatch.setenv("PATH", str(tmp_path / "none"))
+    assert vram([11]) is None
+
+
+def test_the_share_a_log_tells():
+    pattern = r"loaded ([\d.]+)/([\d.]+) GiB"
+    assert share(pattern, ["loaded 1/4 GiB", "x loaded 3.0/4.0 GiB y", "ready"]) == 0.75
+    assert share(pattern, ["nothing"]) is None and share(pattern, []) is None
+    assert share(pattern, ["loaded 1/0 GiB"]) is None and share(pattern, ["loaded 1..2/4 GiB"]) is None
 
 
 @pytest.mark.parametrize("told, efforts", [

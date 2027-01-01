@@ -72,6 +72,7 @@ Asking for the GPU's memory keeps an NVIDIA card awake. A program that only want
 | `canRestart` | `/api/start` with this `model` and `version` would apply the saved settings (`older`) or try again (`failed`). |
 | `log` | The server's last lines, at most 20, when `failed`. Otherwise empty. |
 | `frontend` | Whether Syncyard serves its own page. `false` with `--no-page`. |
+| `progress` | How much of the model is loaded, from 0 to 0.99, while `loading`. Otherwise `null`, and also when it can't be told. It never goes back during one load. |
 | `gpu` | `{"used": …, "total": …}` in MiB over all NVIDIA cards, or `null`. |
 | `theme` | A text that changes when the page's colours do, which on Omarchy are the theme's. `""` when there is no theme to follow. The page then has its own colours. |
 | `notice` | A sentence about something Syncyard couldn't do by itself, or `null`: when a model became ready, Pi wasn't updated or the result couldn't be saved; or a rescan couldn't add new models. It stays until a model is started or stopped, or Syncyard restarts. |
@@ -108,6 +109,7 @@ An example, from the test setup with a stand-in runtime called `fake`:
   "canRestart": false,
   "log": [],
   "context": 2048,
+  "progress": null,
   "frontend": true,
   "gpu": {
     "used": 2048,
@@ -166,10 +168,13 @@ Each of `models`:
 | `tools` | Whether it can call tools: it is an `llm` or a `vlm`, and its chat template takes them. A file that isn't GGUF has no template to read, and is taken to have one that does. `false` while the file can't be seen. |
 | `favorite` | It has a star. All files with one title have it or don't, when set through `/api/favorite`. |
 | `runtimes` | The runtimes that open this kind of file. |
+| `memory` | What the model held when it last ran, or `null` if Syncyard hasn't measured it yet: `ram` and `vram` in bytes, the `version` and `runtime` it ran with, and `measured`, in seconds since 1970. |
 | `current` | The version that last became ready, or `null`. |
 | `rating` | `page`, the Hugging Face page the file was downloaded from, such as `owner/name`, and `likes`, how many it had at the last check. `null` if it isn't known. |
 | `versions` | Saved versions, oldest first: `name`, `runtime`, `settings`, `extraArguments`, `favorite` and `told`. |
 | `harness` | `in` (Pi has it), `linked` (Syncyard looks after it) and `differences`. |
+
+`memory` counts every process of the model's server, so it includes the context and the server's own memory: `ram` and `vram` together are usually more than `size`. Each is the largest seen since that load. It is measured when a model becomes ready, before it is unloaded, and in between when `/api/state` is asked with the GPU. `vram` is `null` without an NVIDIA card.
 
 `told` is what a harness is told about a version: `port`, `context`, `images`, and `guessed`, the names of those values that can't be known for sure. A difference has `field`, `from` (what Pi has) and `to` (what it should be).
 
@@ -266,6 +271,7 @@ An example, from the test setup. It has one extra weight file, in `/models/extra
       "favorite": false,
       "rating": null,
       "size": 0,
+      "memory": null,
       "new": false,
       "thinking": false,
       "type": "llm",
@@ -308,6 +314,7 @@ An example, from the test setup. It has one extra weight file, in `/models/extra
       "favorite": false,
       "rating": null,
       "size": 0,
+      "memory": null,
       "new": true,
       "thinking": false,
       "type": "llm",
@@ -424,6 +431,31 @@ Answers `{"command": [...], "errors": {...}}`. `command` is one argument per ite
 | `extra` | text | More arguments, written as on a command line. |
 
 Answers `{"name": "..."}`, the name it got. A version is never replaced: a name the model already has is refused.
+
+## `/api/versions/update`
+
+`POST`. Change a saved version in place. It keeps its name, its star and its place in the list.
+
+| Field | Type | |
+|---|---|---|
+| `model` | text | The model's name. |
+| `name` | text | The version's name. |
+| `runtime` | text | The version's runtime. Another one is refused. |
+| `settings` | object | Values by setting. They replace all earlier ones. An empty value is left out. |
+| `extra` | text | More arguments, written as on a command line. |
+
+A server that runs with this version goes on as it is, and the state says `older`.
+
+## `/api/versions/delete`
+
+`POST`. Delete a saved version.
+
+| Field | Type | |
+|---|---|---|
+| `model` | text | The model's name. |
+| `name` | text | The version's name. |
+
+Refused for the only version of a model, and for one that is loading or running. If it was the model's `current` version, the newest one left takes its place. Pi's file isn't changed.
 
 ## `/api/versions/rename`
 

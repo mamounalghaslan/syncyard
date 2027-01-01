@@ -16,7 +16,8 @@ from test_scan import MODEL, gguf, old
 
 from syncyard.app import App, Refused
 from syncyard.config import Broken, Store
-from syncyard.runner import Runner, listening
+from syncyard.command import progress_pattern, shipped
+from syncyard.runner import Runner, listening, share
 
 
 @pytest.fixture
@@ -1435,3 +1436,226 @@ def test_ratings_in_the_overview(app, tmp_path):
         wait(lambda: app.state()["ratings"]["of"] == 0)
     assert app.state()["revision"] != before
     assert model(app, "a")["rating"] == {"page": "right/a", "likes": 1234}
+
+
+# ---- What a model holds in memory
+
+def test_memory_is_measured_and_kept(app, monkeypatch):
+    monkeypatch.setattr("syncyard.app.vram", lambda pids: 5 * 10**9 if pids else None)
+    assert model(app, "a")["memory"] is None
+    app.start("a", "First")
+    before = app.state()["revision"]
+    settle(app)
+    assert app.state()["revision"] != before
+    held = model(app, "a")["memory"]
+    assert held["ram"] > 10**6 and held["vram"] == 5 * 10**9 and (held["version"], held["runtime"]) == ("First", "fake")
+    assert abs(held["measured"] - time.time()) < 20 and set(held) == {"ram", "vram", "version", "runtime", "measured"}
+    app.rename_version("a", "First", "Mine")
+    assert model(app, "a")["memory"]["version"] == "Mine"
+    app.stop()
+    assert model(app, "a")["memory"]["vram"] == 5 * 10**9 and model(app, "b")["memory"] is None
+    assert model(again(app), "a")["memory"] == model(app, "a")["memory"]
+
+
+def test_memory_follows_a_model_that_grows(app, monkeypatch):
+    held = [10**9]
+    monkeypatch.setattr("syncyard.app.vram", lambda pids: held[0])
+    monkeypatch.setattr("syncyard.app.GPU_EVERY", 0)
+    app.start("a", "First")
+    settle(app)
+    held[0] = 2 * 10**9
+    app.state(gpu=False)
+    assert model(app, "a")["memory"]["vram"] == 10**9  # no look at the GPU
+    app.state()
+    assert model(app, "a")["memory"]["vram"] == 2 * 10**9
+    held[0] = 3 * 10**9
+    app.start("b", "First")  # it unloads the first, after a last look
+    assert model(app, "a")["memory"]["vram"] == 3 * 10**9 and model(app, "b")["memory"] is None
+
+
+def test_nothing_is_measured_while_loading(app, monkeypatch):
+    monkeypatch.setattr("syncyard.app.GPU_EVERY", 0)
+    app.save_version("a", "Slow", "fake", {"delay": 30}, "")
+    app.start("a", "Slow")
+    app.tick()
+    assert app.state()["state"] == "loading"
+    app.stop()
+    assert model(app, "a")["memory"] is None
+
+
+def test_trouble_with_measuring_stops_nothing(app, monkeypatch):
+    def trouble(pids):
+        raise OSError("no")
+    monkeypatch.setattr("syncyard.app.ram", trouble)
+    monkeypatch.setattr("syncyard.app.GPU_EVERY", 0)
+    app.start("a", "First")
+    assert settle(app)["state"] == "running"
+    app.stop()
+    assert app.state()["state"] == "off" and model(app, "a")["memory"] is None
+
+
+# ---- How far a model has loaded
+
+def loading(app, **runtime) -> None:
+    def change(d):
+        d["runtimes"]["fake"].update(runtime)
+        d["models"]["a"]["versions"][0]["settings"]["delay"] = 30
+    edit(app, change)
+    app.start("a", "First")
+
+
+def test_progress_from_the_log(app, monkeypatch):
+    lines = []
+    monkeypatch.setattr(app.runner, "log", lambda invocation, lines_=20: lines)
+    assert app.state()["progress"] is None
+    loading(app, progress=r"(\d+) of (\d+)")
+    assert app.state()["state"] == "loading" and app.state()["progress"] is None
+    lines.append("1 of 4")
+    assert app.state(gpu=False)["progress"] == 0.25
+    lines.append("3 of 4")
+    assert app.state()["progress"] == 0.75
+    lines.append("1 of 4")  # never back
+    assert app.state()["progress"] == 0.75
+    lines.append("4 of 4")  # not before it answers
+    assert app.state()["progress"] == 0.99
+    app.stop()
+    assert app.state()["progress"] is None
+    lines[:] = ["1 of 4"]
+    app.start("a", "First")  # another load starts again
+    assert app.state()["progress"] == 0.25
+
+
+def test_progress_from_how_much_of_the_file_was_read(app, monkeypatch):
+    monkeypatch.setattr("syncyard.app.file_read", lambda pids: 300)
+    loading(app)
+    assert app.state()["progress"] is None  # an empty file has no share
+    app._path(app.store.data, "a").write_bytes(b"x" * 1000)
+    assert app.state()["progress"] == 0.3
+
+
+def test_trouble_with_progress_hides_it(app, monkeypatch):
+    def trouble(pids):
+        raise OSError("no")
+    monkeypatch.setattr("syncyard.app.file_read", trouble)
+    app._path(app.store.data, "a").write_bytes(b"x")
+    loading(app)
+    assert app.state()["state"] == "loading" and app.state()["progress"] is None
+
+
+def test_an_older_setup_gets_the_included_pattern():
+    basalt = shipped()["basalt"]
+    line = "[server] loading model weights [==>                     ]   5.7/59.9 GiB  223 MB/s"
+    assert share(basalt["progress"], [line]) == 5.7 / 59.9
+    older = {k: v for k, v in basalt.items() if k != "progress"}
+    assert progress_pattern("basalt", older) == basalt["progress"]
+    assert progress_pattern("basalt", older | {"command": ["~/bin/basalt-inference", "{file}"]}) == basalt["progress"]
+    assert progress_pattern("basalt", older | {"command": ["other", "{file}"]}) is None
+    assert progress_pattern("mine", older) is None and progress_pattern("llama.cpp", shipped()["llama.cpp"]) is None
+    assert progress_pattern("basalt", older | {"progress": "(a)(b)"}) == "(a)(b)"
+
+
+# ---- Changing and deleting versions
+
+def test_update_changes_a_version_in_place(app):
+    app.save_version("a", "Second", "fake", {"context": 4096}, "")
+    app.set_favorite("a", "First", True)
+    app.update_version("a", "First", "fake", {"context": 8192, "delay": ""}, "--note 'two words'")
+    assert app.store.data["models"]["a"]["versions"] == [
+        {"name": "First", "runtime": "fake", "settings": {"context": 8192}, "extraArguments": ["--note", "two words"], "favorite": True},
+        {"name": "Second", "runtime": "fake", "settings": {"context": 4096}, "extraArguments": []}]
+
+
+def test_update_refuses(app):
+    app.add_runtime("other", "x {file}", free_port(), "*.fake", "/h")
+    before = app.store.path.read_text()
+    for arguments, why in ((("a", "None", "fake", {}, ""), "no version"), (("x", "First", "fake", {}, ""), "no model"),
+                           (("a", "First", "none", {}, ""), "no runtime"), (("a", "First", "other", {}, ""), "is for fake"),
+                           (("a", "First", "fake", {"context": 1}, ""), "Context"), (("a", "First", "fake", {}, "'"), "quote")):
+        with pytest.raises(Refused, match=why):
+            app.update_version(*arguments)
+    assert app.store.path.read_text() == before
+
+
+def test_updating_the_running_version_leaves_the_server_alone(app):
+    app.start("a", "First")
+    since = settle(app)["since"]
+    app.update_version("a", "First", "fake", {"context": 8192}, "")
+    state = app.state()
+    assert (state["state"], state["older"], state["canRestart"], state["since"]) == ("running", True, True, since)
+
+
+def test_delete_version(app):
+    app.save_version("a", "Second", "fake", {"context": 4096}, "")
+    app.save_version("a", "Third", "fake", {"context": 8192}, "")
+    app.delete_version("a", "Second")
+    assert [v["name"] for v in app.store.data["models"]["a"]["versions"]] == ["First", "Third"]
+    assert "current" not in app.store.data["models"]["a"]
+    with pytest.raises(Refused, match="no version called Second"):
+        app.delete_version("a", "Second")
+    app.delete_version("a", "First")
+    with pytest.raises(Refused, match="only version"):
+        app.delete_version("a", "Third")
+
+
+def test_a_version_in_use_is_not_deleted(app):
+    app.save_version("a", "Slow", "fake", {"delay": 1}, "")
+    app.start("a", "Slow")
+    with pytest.raises(Refused, match="Unload it first"):
+        app.delete_version("a", "Slow")
+    settle(app)
+    with pytest.raises(Refused, match="Unload it first"):
+        app.delete_version("a", "Slow")
+    app.delete_version("a", "First")  # another one of the same model can go
+    app.save_version("a", "New", "fake", {}, "")
+    app.stop()
+    app.harness_put("a")
+    app.delete_version("a", "Slow")
+    assert app.store.data["models"]["a"]["current"] == "New"  # Pi is told about this one from now on
+
+
+def test_an_edited_starting_version_counts_as_used(app, adopted_again):
+    before, now = adopted_again
+    app.update_version("c-2", "Starting settings", "fake", {"context": 4096}, "")
+    with pytest.raises(Refused, match="already belongs to c-2, which has been used or set up already"):
+        app.change_model_directory(str(before), str(now))
+    app.update_version("c-2", "Starting settings", "fake", {"context": 2048}, "")  # as a scan made it
+    app.update_version("c-2", "Starting settings", "fake", {"context": 2048}, "--note x")
+    with pytest.raises(Refused, match="already belongs to c-2"):
+        app.change_model_directory(str(before), str(now))
+
+
+def test_the_running_version_is_known_after_a_rename(app):
+    app.save_version("a", "Spare", "fake", {"context": 8192}, "")
+    app.start("a", "First")
+    settle(app)
+    app.rename_version("a", "First", "Mine")
+    app.update_version("a", "Mine", "fake", {"context": 4096}, "")
+    for known in (app, again(app)):  # also after Syncyard restarts
+        known.tick()
+        state = known.state()
+        assert (state["state"], state["version"], state["older"], state["canRestart"]) == ("running", "Mine", True, True)
+        with pytest.raises(Refused, match="Unload it first"):
+            known.delete_version("a", "Mine")
+    app.save_version("a", "First", "fake", {}, "")  # the old name is free again, and means another one now
+    assert app.state()["version"] == "Mine"
+
+
+def test_a_copy_is_never_taken_for_the_version_that_runs(app):
+    app.save_version("a", "Copy", "fake", {"context": 2048}, "")
+    app.start("a", "Copy")
+    settle(app)
+    app.rename_version("a", "Copy", "Better")
+    assert app.state()["version"] == "Better"
+    with pytest.raises(Refused, match="Unload it first"):
+        app.delete_version("a", "Better")
+    app.delete_version("a", "First")
+
+
+def test_renamed_and_changed_while_it_loads(app):
+    app.save_version("a", "Slow", "fake", {"delay": 1}, "")
+    app.start("a", "Slow")
+    app.rename_version("a", "Slow", "Mine")
+    app.update_version("a", "Mine", "fake", {"delay": 2}, "")
+    state = app.state()
+    assert (state["state"], state["older"], state["canRestart"]) == ("loading", True, False)  # a start is refused while one loads
+    assert settle(app)["canRestart"] and app.store.data["models"]["a"]["current"] == "Mine"

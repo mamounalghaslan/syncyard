@@ -82,6 +82,18 @@ const marks = ({ files }) => [types({ files }),
   files.some(canThinking) && "thinking",
   files.some(m => m.harness.in) && "in Pi"].filter(Boolean).join(" · ")
 
+// Where a file's model goes: on the disk, and when it last ran, in the PC's memory and on the graphics card
+function places(m) {
+  const line = el("span", undefined, "dim"), held = m.memory
+  const parts = [["Disk", m.size], held && ["RAM", held.ram], held && held.vram !== null && ["VRAM", held.vram]].filter(Boolean)
+  parts.forEach(([name, bytes], i) => line.append(i ? " " : "", el("span", `${name} ${size(bytes)}` + (i < parts.length - 1 ? " ·" : ""))))
+  return line
+}
+
+const measured = ({ version, runtime, measured }) => `RAM and VRAM: measured with ${version} on ${runtime}, `
+  + new Date(measured * 1000).toLocaleString("en-GB", { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" })
+  + ". They include the context and the server's own memory."
+
 function drawCard(card) {
   const box = el("article", undefined, "card"), title = el("button", card.title, "open"), head = el("div", undefined, "top")
   const row = el("div", undefined, "top"), sizes = el("div", undefined, "sizes"), mark = tag(card)
@@ -95,6 +107,7 @@ function drawCard(card) {
     const m = card.files.find(isOn) ?? card.files.find(x => !x.missing && fits(x)) ?? card.files.find(x => !x.missing) ?? card.files[0]
     open(m.name, runtimesOf(m).includes(oneRuntime()) ? oneRuntime() : undefined)
   }
+  title.title = card.files.filter(m => m.memory).map(m => measured(m.memory)).join("\n") // the title covers the whole card
   head.append(title)
   if (starred(card)) {
     const fav = el("span", "★", "fav")
@@ -105,7 +118,7 @@ function drawCard(card) {
   for (const m of card.files) {
     const file = el("span")
     for (const rt of runtimesOf(m)) file.append(el("span", rt, runtimeClass(rt)), " ")
-    file.append(el("span", size(m.size), "dim"))
+    file.append(places(m))
     sizes.append(file)
   }
   row.append(sizes)

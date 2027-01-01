@@ -92,6 +92,10 @@
             "description": "The runtime's own web page, for Open chat.",
             "pattern": "^/"
           },
+          "progress": {
+            "type": "string",
+            "description": "A regular expression that finds in a line of the server's log how much of the model is loaded, and how much there is: two groups, both numbers. Without it, progress is the share of the model's file that was read."
+          },
           "settings": {
             "type": "object",
             "additionalProperties": {

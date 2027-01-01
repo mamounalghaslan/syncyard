@@ -348,6 +348,14 @@ def starting_settings(runtime: dict, context: int | None) -> dict:
     return settings
 
 
+def starting(data: dict, name: str, runtime: str, context: int | None) -> dict:
+    """The version a new model gets."""
+    settings = starting_settings(data["runtimes"][runtime], context)
+    for key in errors(data, name, runtime, settings, []):
+        del settings[key]  # a default this model can't use, such as images without an image file
+    return {"name": STARTING, "runtime": runtime, "extraArguments": [], "settings": settings}
+
+
 def own_context(path: Path) -> int | None:
     """The largest context the model was made for, if its file says so."""
     try:
@@ -395,12 +403,6 @@ def adopt(data: dict, found: Scan) -> bool:
         while name in data["models"]:
             n += 1
             name = f"{model.name}-{n}"
-        runtime = model.runtimes[0]
-        data["models"][name] = {
-            "title": model.title, "file": model.file, "companions": model.companions, "thinking": model.thinking,
-            "versions": [{"name": STARTING, "runtime": runtime, "extraArguments": [],
-                          "settings": starting_settings(data["runtimes"][runtime], model.context)}]}
-        settings = data["models"][name]["versions"][0]["settings"]
-        for key in errors(data, name, runtime, settings, []):
-            del settings[key]  # a default this model can't use, such as images without an image file
+        data["models"][name] = {"title": model.title, "file": model.file, "companions": model.companions, "thinking": model.thinking}
+        data["models"][name]["versions"] = [starting(data, name, model.runtimes[0], model.context)]
     return changed or bool(new)

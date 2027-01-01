@@ -1,4 +1,5 @@
 """Turns a runtime's description and a version's settings into the command that runs a model."""
+import functools
 import hashlib
 import json
 import math
@@ -28,6 +29,16 @@ def shipped() -> dict[str, dict]:
     files = [f for f in resources.files("syncyard").joinpath("runtimes").iterdir() if f.name.endswith(".json")]
     found = {f.name.removesuffix(".json"): json.loads(f.read_text("utf-8")) for f in files}
     return dict(sorted(found.items(), key=lambda item: item[1]["port"]))
+
+
+@functools.cache
+def _shipped_patterns() -> dict[tuple[str, str], str]:
+    return {(name, Path(r["command"][0]).name): r["progress"] for name, r in shipped().items() if "progress" in r}
+
+
+def progress_pattern(name: str, runtime: dict) -> str | None:
+    """What finds the progress in a runtime's log. A setup made before there was such a thing gets the included one."""
+    return runtime.get("progress") or _shipped_patterns().get((name, Path(runtime["command"][0]).name))
 
 
 def home(text: str) -> str:

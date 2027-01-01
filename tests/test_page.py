@@ -80,11 +80,15 @@ def answer(page, name):
 
 
 def save(page, name="", **values):
+    """Save what is in the fields as a new version."""
     for key, value in values.items():
         field = page.locator(f"#f-{key}")
         field.select_option(value) if field.evaluate("e => e.tagName") == "SELECT" else field.fill(value)
-    page.locator("#name").fill(name)
-    button(page, "Save", "#modelsPage").click()
+    button(page, "Save as new", "#modelsPage").click()
+    page.locator("#askInput").fill(name)
+    answer(page, "Save")
+    expect(page.locator("#ask")).to_be_hidden()
+    expect(page.locator("#saveNew")).to_be_enabled()  # not before it is done
     expect(button(page, "Save", "#modelsPage")).to_be_disabled()
 
 
@@ -158,7 +162,7 @@ def test_leaving_with_a_change_asks(page, web):
     button(page, "About", "#tabs").click()
     answer(page, "Save and continue")
     expect(page.locator("#aboutPage")).to_be_visible()
-    assert setup(web)["models"]["a"]["versions"][1]["settings"] == {"context": 8192}
+    assert [v["settings"] for v in setup(web)["models"]["a"]["versions"]] == [{"context": 8192}]
 
 
 def test_switching_models_asks_too(page):
@@ -168,11 +172,171 @@ def test_switching_models_asks_too(page):
     expect(page.locator("#title")).to_have_text("B")
 
 
-def test_name_already_used(page):
-    page.locator("#f-context").fill("4096")
-    page.locator("#name").fill("first")
+def test_save_changes_the_open_version(page, web):
     expect(page.locator("#save")).to_be_disabled()
-    expect(page.locator("#hint")).to_have_text('There is already a version called "first"')
+    page.locator("#f-context").fill("4096")
+    page.locator("#save").click()
+    expect(page.locator("#save")).to_be_disabled()
+    expect(page.locator("#f-context")).to_have_value("4096")
+    expect(page.locator("#versions .ver")).to_have_count(1)
+    assert setup(web)["models"]["a"]["versions"] == [{"name": "First", "runtime": "fake", "settings": {"context": 4096}, "extraArguments": []}]
+
+
+def test_save_as_new(page, web):
+    page.locator("#f-context").fill("4096")
+    button(page, "Save as new", "#modelsPage").click()
+    page.locator("#askInput").fill("first")
+    answer(page, "Save")
+    expect(page.locator("#askText")).to_have_text('There is already a version called "first".')
+    answer(page, "Cancel")
+    expect(page.locator("#f-context")).to_have_value("4096")  # nothing typed is lost
+    assert len(setup(web)["models"]["a"]["versions"]) == 1
+    button(page, "Save as new", "#modelsPage").click()
+    answer(page, "Save")
+    expect(page.locator("#versions .ver")).to_have_count(2)
+    expect(page.locator("#versions [aria-pressed=true]").first).to_contain_text("Version 2")
+    save(page, "Copy")  # also without a change
+    assert [(v["name"], v["settings"]["context"]) for v in setup(web)["models"]["a"]["versions"]] == [("First", 2048), ("Version 2", 4096), ("Copy", 4096)]
+
+
+def test_a_wrong_value_blocks_every_way_to_save(page):
+    page.locator("#f-context").fill("abc")
+    for button_id in ("#save", "#saveNew", "#start"):
+        expect(page.locator(button_id)).to_be_disabled()
+
+
+def test_delete_a_version(page, web):
+    expect(page.locator("#delete")).to_be_disabled()  # the only one
+    save(page, "Big", context="4096")
+    page.locator("#f-context").fill("8192")
+    button(page, "Delete", "#modelsPage").click()
+    expect(page.locator("#askTitle")).to_have_text("Delete Big?")
+    expect(page.locator("#askText")).to_contain_text("Context: 4,096 → 8,192")
+    answer(page, "Cancel")
+    expect(page.locator("#f-context")).to_have_value("8192")
+    button(page, "Delete", "#modelsPage").click()
+    answer(page, "Delete")
+    expect(page.locator("#versions .ver")).to_have_count(1)
+    expect(page.locator("#f-context")).to_have_value("2048")
+    expect(page.locator("#save")).to_be_disabled()
+    expect(page.locator("#delete")).to_be_disabled()
+    assert [v["name"] for v in setup(web)["models"]["a"]["versions"]] == ["First"]
+
+
+def test_the_version_in_use_is_not_deleted(page):
+    save(page, "Big", context="4096")
+    start(page)
+    expect(page.locator("#delete")).to_be_disabled()
+    expect(page.locator("#delete")).to_have_attribute("title", "Unload it first")
+    page.locator("#versions .ver > :first-child").last.click()
+    expect(page.locator("#delete")).to_be_enabled()
+    page.locator("#versions .ver > :first-child").first.click()
+    page.locator("#stop").click()
+    expect(page.locator("#delete")).to_be_enabled()
+
+
+def test_deleting_the_last_version_of_a_runtime(page, web):
+    def other(d):
+        d["runtimes"]["other"] = d["runtimes"]["fake"] | {"port": free_port()}
+        d["models"]["a"]["versions"].append({"name": "Spare", "runtime": "other", "settings": {}})
+    change(web, other)
+    expect(page.locator("#files button")).to_have_count(2)
+    page.locator("#files button").last.click()
+    expect(page.locator("#versions")).to_contain_text("Spare")
+    button(page, "Delete", "#modelsPage").click()
+    answer(page, "Delete")
+    expect(page.locator("#versions")).to_contain_text("No version for this runtime yet")
+    page.locator("#save").click()  # there is nothing to change in place, so this adds one
+    expect(page.locator("#versions .ver")).to_have_count(1)
+    assert [v["runtime"] for v in setup(web)["models"]["a"]["versions"]] == ["fake", "other"]
+
+
+def test_edits_never_move_to_another_version(page, web):
+    save(page, "Two", context="4096")
+    save(page, "Three", context="8192")
+    page.locator("#versions .ver > :first-child").nth(1).click()
+    page.locator("#f-delay").fill("7")
+    change(web, lambda d: d["models"]["a"]["versions"][1].update(name="Renamed"))
+    expect(page.locator("#hint")).to_have_text('"Two" was renamed or deleted meanwhile. Save your changes as new, or undo them.')
+    expect(page.locator("#save")).to_be_disabled()
+    expect(page.locator("#start")).to_be_disabled()
+    expect(page.locator("#f-context")).to_have_value("4096")  # everything as it was typed
+    button(page, "Rename", "#modelsPage").click()  # the open one is Three now, and renaming it changes nothing about that
+    page.locator("#askInput").fill("3")
+    answer(page, "Rename")
+    expect(page.locator("#versions")).not_to_contain_text("Three")
+    expect(page.locator("#save")).to_be_disabled()
+    button(page, "About", "#tabs").click()
+    expect(button(page, "Save and continue", "#ask")).to_be_disabled()
+    answer(page, "Keep editing")
+    button(page, "Save as new", "#modelsPage").click()
+    page.locator("#askInput").fill("Four")
+    answer(page, "Save")
+    expect(page.locator("#versions .ver")).to_have_count(4)
+    expect(page.locator("#hint")).to_have_text("")
+    assert [(v["name"], v["settings"]) for v in setup(web)["models"]["a"]["versions"]] == [
+        ("First", {"context": 2048}), ("Renamed", {"context": 4096}), ("3", {"context": 8192}), ("Four", {"context": 4096, "delay": 7})]
+
+
+def test_undo_after_the_version_is_gone(page, web):
+    save(page, "Two", context="4096")
+    page.locator("#f-delay").fill("7")
+    change(web, lambda d: d["models"]["a"]["versions"].pop(1))
+    expect(page.locator("#hint")).to_contain_text("renamed or deleted")
+    page.locator("#undo").click()
+    expect(page.locator("#f-context")).to_have_value("2048")
+    expect(page.locator("#f-delay")).to_have_value("")
+    expect(page.locator("#start")).to_have_text("Load")
+    expect(page.locator("#start")).to_be_enabled()
+
+
+def test_a_rename_keeps_the_version_and_the_edits(page, web):
+    """The answer to the rename is slow, so the one-second look sees the new name first."""
+    save(page, "Two", context="4096")
+    save(page, "Three", context="8192")
+    page.locator("#versions .ver > :first-child").nth(1).click()
+    page.locator("#f-delay").fill("7")
+    page.evaluate("""() => { const real = window.fetch
+      window.fetch = async (url, options) => { const answer = await real(url, options)
+        if (url.endsWith("/versions/rename")) await new Promise(done => setTimeout(done, 2000))
+        return answer } }""")
+    button(page, "Rename", "#modelsPage").click()
+    page.locator("#askInput").fill("Mine")
+    answer(page, "Rename")
+    page.wait_for_timeout(2500)
+    expect(page.locator("#versions [aria-pressed=true]").first).to_contain_text("Mine")
+    page.locator("#save").click()
+    expect(page.locator("#save")).to_be_disabled()
+    assert [v["settings"] for v in setup(web)["models"]["a"]["versions"]] == [{"context": 2048}, {"context": 4096, "delay": 7}, {"context": 8192}]
+
+
+def test_progress_while_loading(page, web, monkeypatch):
+    done = [430]
+    monkeypatch.setattr("syncyard.app.file_read", lambda pids: done[0])
+    web.app._path(web.app.store.data, "a").write_bytes(b"x" * 1000)
+    save(page, "Slow", delay="6")
+    bar = page.locator("#loadBar")
+    expect(bar).to_be_hidden()
+    page.locator("#start").click()
+    expect(page.locator("#nowInfo")).to_contain_text("Loading 43% on fake")
+    expect(bar).to_be_visible()
+    expect(bar).to_have_attribute("aria-valuenow", "43")
+    done[0] = 800
+    expect(page.locator("#nowInfo")).to_contain_text("Loading 80% on fake")
+    assert page.locator("#loadBar i").evaluate("e => e.style.width") == "80%"
+    expect(page.locator("#nowInfo")).to_contain_text("On fake", timeout=10000)
+    expect(bar).to_be_hidden()
+
+
+def test_a_card_says_where_the_model_goes(page, web):
+    sizes, name = card(page, "A").locator(".sizes"), card(page, "A").locator(".open")
+    expect(sizes).to_have_text(re.compile("Disk 0 MB$"))
+    web.app.memory.note("a", "First", "fake", "x", 54_800_000_000, 15_300_000_000)
+    expect(sizes).to_contain_text("Disk 0 MB · RAM 54.8 GB · VRAM 15.3 GB")
+    expect(name).to_have_attribute("title", re.compile("^RAM and VRAM: measured with First on fake, "))
+    web.app.memory.note("a", "First", "fake", "y", 2_000_000, None)
+    expect(sizes).to_have_text(re.compile("Disk 0 MB · RAM 2 MB$"))
+    expect(card(page, "B").locator(".open")).not_to_have_attribute("title", re.compile("."))
 
 
 def test_save_and_rename(page, web):
@@ -227,7 +391,7 @@ def test_save_and_start(page, web):
     page.locator("#f-context").fill("4096")
     expect(page.locator("#start")).to_have_text("Save and load")
     start(page)
-    assert web.app.state()["version"] == "Version 2"
+    assert web.app.state()["version"] == "First" and len(setup(web)["models"]["a"]["versions"]) == 1
 
 
 def test_unload_from_the_card(page):
@@ -250,7 +414,7 @@ def test_a_changed_running_model_is_loaded_not_unloaded(page, web):
     page.locator("#f-context").fill("4096")
     expect(page.locator("#start")).to_have_text("Save and load")
     page.locator("#start").click()
-    expect(page.locator("#nowInfo")).to_contain_text("Version 2")
+    wait(lambda: page.wait_for_timeout(50) or web.app.state()["context"] == 4096)
     expect(page.locator("#start")).to_have_text("Unload")
 
 
@@ -775,23 +939,25 @@ def test_save_and_start_starts_what_was_saved(page, web):
     # The look after saving is slow, so the one-second look overtakes it
     page.evaluate("""() => { const real = window.fetch; let saved = false, n = 0
       window.fetch = async (url, options) => { const answer = await real(url, options)
-        if (url.endsWith("/versions")) saved = true
+        if (url.endsWith("/versions/update")) saved = true
         else if (saved && url.endsWith("/state") && n < 2) await new Promise(done => setTimeout(done, [1200, 1500][n++]))
         return answer } }""")
     page.locator("#f-context").fill("4096")
-    page.locator("#name").fill("Big")
     page.locator("#start").click()
     wait(lambda: page.wait_for_timeout(50) or started)
-    assert started == ["Big"]
+    assert started == ["First"] and setup(web)["models"]["a"]["versions"][0]["settings"] == {"context": 4096}
     expect(page.locator("#f-context")).to_have_value("4096")
 
 
 def test_double_click_saves_once(page, web):
+    change(web, lambda d: (d["runtimes"].update(other=d["runtimes"]["fake"] | {"port": free_port()}),
+                           d["models"]["a"]["versions"].append({"name": "Spare", "runtime": "other", "settings": {}})))
     page.locator("#f-context").fill("4096")
-    page.locator("#save").dblclick()
+    button(page, "Save as new", "#modelsPage").click()
+    button(page, "Save", "#ask").dblclick()
     expect(page.locator("#versions .ver")).to_have_count(2)
     page.wait_for_timeout(500)
-    assert len(setup(web)["models"]["a"]["versions"]) == 2
+    assert len(setup(web)["models"]["a"]["versions"]) == 3
 
 
 def test_typed_port_stays_when_a_runtime_is_added(page, web):

@@ -148,11 +148,17 @@ function drawNow() {
   $("nowName").disabled = !["loading", "running", "failed"].includes(s.state) || !data.models.some(m => m.name === s.model)
   $("nowInfo").textContent = {
     off: "Load one from its card",
-    loading: `Loading on ${at} · ${waited < 60 ? waited + " s" : Math.floor(waited / 60) + " min " + waited % 60 + " s"}`,
+    loading: `Loading ${s.progress === null ? "" : Math.floor(s.progress * 100) + "% "}on ${at} · ${waited < 60 ? waited + " s" : Math.floor(waited / 60) + " min " + waited % 60 + " s"}`,
     running: (s.older ? "Running on older settings · " : "") + "On " + at,
     failed: `Failed on ${at}`,
     outside: `Running on port ${s.port}, but Syncyard didn't start it. Stop it where you started it.`
   }[s.state]
+  const part = s.progress === null ? null : Math.floor(s.progress * 100)
+  $("loadBar").hidden = part === null
+  if (part !== null) {
+    $("loadBar").setAttribute("aria-valuenow", part)
+    $("loadBar").firstChild.style.width = part + "%"
+  }
   $("log").hidden = s.state !== "failed"
   const log = s.log.join("\n") || "It left no message."
   if ($("log").textContent !== log) { $("log").textContent = log; $("log").scrollTop = $("log").scrollHeight }

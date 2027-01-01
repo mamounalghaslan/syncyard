@@ -28,6 +28,7 @@
   ],
   "ready": "/health",
   "page": "/",
+  "progress": "loading model weights .*?([\\d.]+)/([\\d.]+) GiB",
   "settings": {
     "context": {
       "label": "Context",
