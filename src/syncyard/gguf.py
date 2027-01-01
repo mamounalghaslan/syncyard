@@ -1,4 +1,4 @@
-"""Reads the facts at the start of a GGUF file."""
+"""Reads the facts at the start of a GGUF file, and how large its tensors are."""
 import mmap
 import struct
 from pathlib import Path
@@ -16,7 +16,16 @@ def header(path: Path) -> dict | None:
         return None
 
 
-def _read(data: mmap.mmap) -> dict:
+def sizes(path: Path) -> dict[str, int]:
+    """The bytes of each tensor by name, with what fills the room up to the next one. Nothing if this isn't a whole GGUF file."""
+    try:
+        with path.open("rb") as f, mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) as data:
+            return _read(data, tensors=True)
+    except (OSError, ValueError, struct.error):
+        return {}
+
+
+def _read(data: mmap.mmap, tensors: bool = False) -> dict:
     if data[:4] != b"GGUF":
         raise ValueError("not a GGUF file")
     at, size = 4, len(data)
@@ -52,7 +61,8 @@ def _read(data: mmap.mmap) -> dict:
         else:
             raise ValueError("unknown kind of value")
 
-    number(4), number(10)  # version, number of tensors
+    number(4)  # version
+    count = number(10)
     found = {}
     for _ in range(number(10)):
         key, kind = text().decode("utf-8", "replace"), number(4)
@@ -62,4 +72,16 @@ def _read(data: mmap.mmap) -> dict:
             found[key] = number(kind)
         else:
             skip(kind)
-    return found
+    if not tensors:
+        return found
+    places = []
+    for _ in range(count):
+        name = text().decode("utf-8", "replace")
+        for _ in range(number(4)):
+            number(10)  # how long it is each way
+        number(4)  # what its numbers are
+        places.append((number(10), name))
+    places.sort()
+    step = found.get("general.alignment") or 32
+    ends = [place for place, _ in places[1:]] + [size - -(-at // step) * step]
+    return {name: end - place for (place, name), end in zip(places, ends)}

@@ -1533,6 +1533,18 @@ def test_progress_from_how_much_of_the_file_was_read(app, monkeypatch):
     assert app.state()["progress"] == 0.3
 
 
+def test_progress_leaves_out_what_is_only_read_when_needed(app, monkeypatch):
+    monkeypatch.setattr("syncyard.app.file_read", lambda pids: 300)
+    monkeypatch.setattr("syncyard.app.scanner.on_demand", lambda path, commands: 600 if commands and "--file" in commands[0] else 0)
+    app._path(app.store.data, "a").write_bytes(b"x" * 1000)
+    loading(app)
+    wait(lambda: app.state()["progress"] == 0.75)  # its command can be read once the program has taken over
+    monkeypatch.setattr("syncyard.app.scanner.on_demand", lambda path, commands: 1000)  # nothing is left to measure by
+    app.stop()
+    app.start("a", "First")
+    assert app.state()["progress"] is None
+
+
 def test_trouble_with_progress_hides_it(app, monkeypatch):
     def trouble(pids):
         raise OSError("no")

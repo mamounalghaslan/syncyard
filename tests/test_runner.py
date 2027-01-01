@@ -8,7 +8,7 @@ import pytest
 from conftest import FAKE_SERVER, free_port, wait
 
 from syncyard.command import build
-from syncyard.runner import (Runner, RunnerError, file_read, gpu_memory, listeners, listening, processes, ram, ready, served_efforts,
+from syncyard.runner import (Runner, RunnerError, commands, file_read, gpu_memory, listeners, listening, processes, ram, ready, served_efforts,
                              served_name, share, vram)
 
 
@@ -215,6 +215,11 @@ def test_how_much_of_a_file_was_read(tmp_path):
     assert file_read([1, 2, 3], tmp_path) == 30 * 1024
     holding(tmp_path, 4, 0, 0, read=10**9)
     assert file_read([1, 2, 4], tmp_path) == 10**9 + 300
+
+
+def test_the_commands_of_processes(tmp_path):
+    fake_process(tmp_path, 1, "x", ["/bin/x", "--empty", "", "--last"])
+    assert commands([1, 2], tmp_path) == [["/bin/x", "--empty", "", "--last"]]
 
 
 def test_vram_of_processes(monkeypatch, tmp_path):

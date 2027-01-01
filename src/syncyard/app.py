@@ -19,7 +19,7 @@ from .memory import Memory, Renamed
 from .pi import Entry, HarnessError, Pi, Wanted, chosen
 from .ratings import HUB, Ratings
 from . import theme
-from .runner import (Runner, RunnerError, Unit, file_read, find_program, gpu_memory, listeners, listening, processes, ram, ready, served_efforts,
+from .runner import (Runner, RunnerError, Unit, commands, file_read, find_program, gpu_memory, listeners, listening, processes, ram, ready, served_efforts,
                      served_name, share, soon_served_name, vram)
 
 GPU_EVERY = 2  # seconds between looks at the GPU
@@ -199,8 +199,10 @@ class App:
             if described and (pattern := progress_pattern(unit.runtime, described)):
                 seen = share(pattern, self.runner.log(unit.invocation, 50))
             else:
-                size = self._disk(data, unit.model)
-                seen = file_read(processes(unit.group)) / size if size else None
+                pids, size = processes(unit.group), self._disk(data, unit.model)
+                if size:
+                    size -= scanner.on_demand(self._path(data, unit.model), commands(pids))
+                seen = file_read(pids) / size if size > 0 else None
         except (OSError, ValueError):
             seen = None
         run, most = self._loaded

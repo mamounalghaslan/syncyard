@@ -2,7 +2,7 @@
 
 Syncyard connects the models on your disk, the runtimes that run them, and the harnesses that use them. Set a model up once, and all three stay in agreement.
 
-![The Models page: every model as a card, and beside them the settings and saved versions of the one that runs](docs/screenshot.png)
+![The Models page: every model as a card, with its size on disk and the RAM and VRAM it held, and the running model in the bar at the bottom](docs/screenshot.png)
 
 ## Why
 
@@ -129,7 +129,7 @@ Any other runtime can be described without changing code, if it starts with one 
 - `opens` lists file names. A pattern that says more than the ending, such as `"voice-*.gguf"`, keeps those files from runtimes that list only `*.gguf`. It also lets in GGUF files without a chat template, such as speech models, which are otherwise left out.
 - A command with `{folder}` and no `{file}` opens the whole folder as one model.
 - `ready` must answer 200 only once the model is loaded.
-- `progress` is optional: a regular expression with two groups that finds in the server's log how much is loaded and how much there is, such as `"loaded ([\\d.]+)/([\\d.]+) GiB"`. Without it, Syncyard goes by how much of the model's file was read.
+- `progress` is optional: a regular expression with two groups that finds in the server's log how much is loaded and how much there is, such as `"loaded ([\\d.]+)/([\\d.]+) GiB"`. Without it, Syncyard goes by how much of the model's file was read, leaving out the large tables that llama.cpp reads only when it needs them.
 - Each setting becomes a field on the Models page. Left empty, it adds nothing to the command.
 - `context` and `images` have a fixed meaning, because harnesses need to know them.
 

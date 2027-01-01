@@ -224,6 +224,17 @@ def file_read(pids: list[int], proc: Path = Path("/proc")) -> int:
                sum(facts.get("rchar", 0) for facts in _facts(pids, "io", proc)))
 
 
+def commands(pids: list[int], proc: Path = Path("/proc")) -> list[list[str]]:
+    """The command line of each process. One that has ended is skipped."""
+    found = []
+    for pid in pids:
+        try:
+            found.append([os.fsdecode(word) for word in (proc / str(pid) / "cmdline").read_bytes().split(b"\0")[:-1]])
+        except OSError:
+            pass
+    return found
+
+
 def vram(pids: list[int]) -> int | None:
     """Bytes of GPU memory these processes hold, over all cards, or None if that can't be told."""
     if not pids:

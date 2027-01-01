@@ -13,6 +13,7 @@ from .drives import Drive
 WEIGHTS = (".gguf", ".safetensors", ".onnx", ".pt", ".pth", ".ckpt", ".bin")
 UNFINISHED = (".incomplete", ".part", ".crdownload")
 SETTLED = 10  # seconds without a change before a file counts as complete
+LAZY = 4 * 2**30  # bytes of a table that llama.cpp no longer loads
 STARTING = "Starting settings"  # the version a new model gets
 PART = re.compile(r"-(\d{5})-of-(\d{5})$")
 ENDING = re.compile(r"\*(\.[\w*]+)*")  # a pattern that says only how a file's name ends, such as *.gguf
@@ -74,6 +75,46 @@ def _header(path: Path, stat: os.stat_result) -> dict:
     if key not in _headers:
         _headers[key] = gguf.header(path)
     return _headers[key] or {}
+
+
+_tables: dict[tuple, list[tuple[str, int]]] = {}
+
+
+def _embeddings(path: Path) -> list[tuple[str, int]]:
+    """The names and sizes of the tables that a server can read by the row."""
+    stat = path.stat()
+    key = (str(path), stat.st_size, stat.st_mtime_ns)
+    if key not in _tables:
+        _tables[key] = [(name, size) for name, size in gguf.sizes(path).items() if name.endswith("token_embd.weight")]
+    return _tables[key]
+
+
+def _option(words: list[str], names: tuple[str, ...]) -> str:
+    """What the last of these options says, or nothing."""
+    said = ""
+    for word, after in zip(words, [*words[1:], ""]):
+        name, equals, value = word.partition("=")
+        if name in names:
+            said = value if equals else after
+    return said
+
+
+def on_demand(file: Path, commands: list[list[str]]) -> int:
+    """How much of a model stays on the disk until it is needed, with the commands of the processes that run it.
+    llama.cpp leaves tables of over 4 GiB there, such as per-layer embeddings, if nothing tells it otherwise."""
+    words = next((words for words in commands if words and words[0].rpartition("/")[2] == "llama-server"), None)
+    if not words or file.suffix != ".gguf":
+        return 0
+    mode = _option(words, ("--lazy-mode", "-lzm"))
+    if mode == "off" or "--no-mmap" in words or _option(words, ("--load-mode", "-lm")) in ("none", "mlock", "dio"):
+        return 0
+    part = PART.search(file.stem)
+    files = [file.with_name(f"{file.stem[:part.start()]}-{n:05}-of-{part[2]}{file.suffix}") for n in range(1, int(part[2]) + 1)] if part else [file]
+    try:
+        tables = [table for path in files for table in _embeddings(path)]
+    except OSError:
+        return 0
+    return sum(size for name, size in tables if size > LAZY or mode == "on" and name.startswith("per_layer"))
 
 
 _readmes: dict[tuple, str] = {}

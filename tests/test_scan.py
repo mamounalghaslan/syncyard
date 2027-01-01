@@ -8,7 +8,8 @@ import pytest
 
 from syncyard import scan as scanner
 from syncyard.config import check
-from syncyard.scan import Found, Scan, Thinking, adopt, scan, scan_all, thinking
+from syncyard.gguf import sizes
+from syncyard.scan import Found, Scan, Thinking, adopt, on_demand, scan, scan_all, thinking
 
 NOW = time.time()
 MODEL = {"general.type": "model", "general.architecture": "q", "q.context_length": 8192,
@@ -35,6 +36,25 @@ def gguf(path: Path, **keys) -> None:
             body += struct.pack("<II", 4, value)
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes(body)
+    old(path)
+
+
+def tensors(path: Path, sizes: dict[str, int], alignment: int | None = None) -> None:
+    """A GGUF file with these tensors, as large as they say, but taking no room on the disk."""
+    def text(s: str) -> bytes:
+        return struct.pack("<Q", len(s)) + s.encode()
+    body = b"GGUF" + struct.pack("<IQQ", 3, len(sizes), 2 if alignment else 1) + text("general.name") + struct.pack("<I", 8) + text("x")
+    if alignment:
+        body += text("general.alignment") + struct.pack("<II", 4, alignment)
+    at = 0
+    for name, size in sizes.items():
+        body += text(name) + struct.pack("<IQQIQ", 2, 128, size // 128, 0, at)
+        at += size
+    step = alignment or 32
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("wb") as f:
+        f.write(body)
+        f.truncate(-(-len(body) // step) * step + at)
     old(path)
 
 
@@ -569,3 +589,37 @@ def test_a_readme_that_calls_it_text_generation_does_not_hide_an_image_file(mode
         gguf(models / name / "mmproj.gguf", **image)
         readme(models / name / "README.md", "text-generation")
     assert types(run(models)) == ["vlm", "asr"]
+
+
+GIB = 2**30
+
+
+@pytest.mark.parametrize("alignment", [None, 64])
+def test_how_large_each_tensor_is(tmp_path, alignment):
+    tensors(tmp_path / "m.gguf", {"b": 640, "a": 64, "c": 128}, alignment)
+    assert sizes(tmp_path / "m.gguf") == {"b": 640, "a": 64, "c": 128}
+
+
+def test_tensors_of_a_file_that_makes_no_sense(tmp_path):
+    (tmp_path / "x.gguf").write_bytes(b"GGUF" + b"\xff" * 40)
+    gguf(tmp_path / "none.gguf", **{"general.name": "x"})
+    assert sizes(tmp_path / "x.gguf") == sizes(tmp_path / "none.gguf") == sizes(tmp_path / "gone.gguf") == {}
+
+
+@pytest.mark.parametrize("words, left", [
+    (["/usr/bin/llama-server", "-m", "x"], 5), (["llama-server", "--lazy-mode", "auto"], 5), (["llama-server", "--lazy-mode", "off"], 0),
+    (["llama-server", "-lzm", "off"], 0), (["llama-server", "--lazy-mode=off"], 0), (["llama-server", "--lazy-mode", "on"], 5),
+    (["llama-server", "--lazy-mode"], 5), (["llama-server", "--no-mmap"], 0), (["llama-server", "-lm", "none"], 0), (["llama-server", "--load-mode", "dio"], 0),
+    (["llama-server", "--load-mode", "mmap+mlock"], 5), (["another-server"], 0), ([], 0)])
+def test_what_llama_cpp_reads_only_when_it_needs_it(tmp_path, words, left):
+    first, second = tmp_path / "m-00001-of-00002.gguf", tmp_path / "m-00002-of-00002.gguf"
+    tensors(first, {"token_embd.weight": GIB, "blk.0.ffn_up_exps.weight": 5 * GIB})  # only tables that are read by the row
+    tensors(second, {"per_layer_token_embd.weight": 5 * GIB})
+    tensors(tmp_path / "small.gguf", {"per_layer_token_embd.weight": GIB})
+    assert on_demand(first, [["sh", "-c"], words]) == left * GIB
+    assert on_demand(tmp_path / "small.gguf", [words]) == (GIB if "on" in words else 0)
+
+
+def test_nothing_on_demand_in_other_files(tmp_path):
+    (tmp_path / "x.basalt").touch()
+    assert on_demand(tmp_path / "x.basalt", [["llama-server"]]) == on_demand(tmp_path / "gone-00001-of-00002.gguf", [["llama-server"]]) == 0
