@@ -8,6 +8,8 @@ let opened = "", open = () => {} // the open model's name, and what opens one: (
 
 export { runtimesOf }
 export const isOn = m => m.name === state.model && ["loading", "running"].includes(state.state)
+// A server on older settings: Pi must not be told the saved ones before a restart
+export const waits = name => state.older && isOn({ name })
 
 // A card is one title, which can have several files
 const cards = () => [...Map.groupBy(data.models, m => m.title)].map(([title, files]) => ({ title, files }))
@@ -24,7 +26,7 @@ const values = {
 }
 const familyOf = card => card.files.find(m => m.family)?.family ?? ""
 const starred = card => card.files.some(m => m.favorite)
-const starredVersions = card => card.files.flatMap(m => m.versions.filter(v => v.favorite).map(v => [m, v]))
+const hasStarredVersion = card => card.files.some(m => m.versions.some(v => v.favorite))
 
 let order = { by: "name", down: false, families: false }
 try {
@@ -82,12 +84,29 @@ const marks = ({ files }) => [types({ files }),
   files.some(canThinking) && "thinking",
   files.some(m => m.harness.in) && "in Pi"].filter(Boolean).join(" · ")
 
-// Where a file's model goes: on the disk, and when it last ran, in the PC's memory and on the graphics card
-function places(m) {
-  const line = el("span", undefined, "dim"), held = m.memory
-  const parts = [["Disk", m.size], held && ["RAM", held.ram], held && held.vram !== null && ["VRAM", held.vram]].filter(Boolean)
-  parts.forEach(([name, bytes], i) => line.append(i ? " " : "", el("span", `${name} ${size(bytes)}` + (i < parts.length - 1 ? " ·" : ""))))
-  return line
+// One runtime of a card, its favorite versions, and where the model goes with it: on the disk, and when it last ran, in the PC's memory and on the graphics card
+function drawPart(m, runtime, named) {
+  const box = el("div", undefined, "part"), head = el("div", undefined, "top"), list = el("dl")
+  const held = m.memory?.runtime === runtime ? m.memory : {}
+  head.append(el("span", runtime || "no runtime", "runtime " + (runtime ? runtimeClass(runtime) : "dim")))
+  if (named) head.append(el("span", m.name, "file dim"))
+  const stars = el("div", undefined, "stars")
+  for (const v of m.versions.filter(v => v.favorite && v.runtime === runtime)) { // another part can have a version with the same name
+    const b = el("button", undefined, "favv")
+    b.append(el("i", "★ "), v.name)
+    b.title = "Open with this version"
+    b.dataset.key = `favorite ${m.name} ${v.name}`
+    b.onclick = () => open(m.name, runtime, v.name)
+    stars.append(b)
+  }
+  if (stars.firstChild) head.append(stars)
+  for (const [name, bytes] of [["Disk", m.size], ["RAM", held.ram], ["VRAM", held.vram]]) {
+    const pair = el("div")
+    pair.append(el("dt", name), el("dd", bytes === undefined || bytes === null ? "–" : size(bytes)))
+    list.append(pair)
+  }
+  box.append(head, list)
+  return box
 }
 
 const measured = ({ version, runtime, measured }) => `RAM and VRAM: measured with ${version} on ${runtime}, `
@@ -96,7 +115,7 @@ const measured = ({ version, runtime, measured }) => `RAM and VRAM: measured wit
 
 function drawCard(card) {
   const box = el("article", undefined, "card"), title = el("button", card.title, "open"), head = el("div", undefined, "top")
-  const row = el("div", undefined, "top"), sizes = el("div", undefined, "sizes"), mark = tag(card)
+  const mark = tag(card), parts = card.files.flatMap(m => (runtimesOf(m).length ? runtimesOf(m) : [""]).map(rt => [m, rt]))
   box.dataset.title = card.title
   box.classList.toggle("sel", card.files.some(m => m.name === opened))
   box.classList.toggle("on", card.files.some(isOn))
@@ -115,23 +134,8 @@ function drawCard(card) {
     fav.setAttribute("aria-label", "Favorite")
     head.append(fav)
   }
-  for (const m of card.files) {
-    const file = el("span")
-    for (const rt of runtimesOf(m)) file.append(el("span", rt, runtimeClass(rt)), " ")
-    file.append(places(m))
-    sizes.append(file)
-  }
-  row.append(sizes)
-  if (mark) row.append(el("span", mark[0], "tag " + mark[1]))
-  box.append(head, row)
-  for (const [m, v] of starredVersions(card)) {
-    const b = el("button", undefined, "favv")
-    b.append(el("i", "★ "), v.name)
-    b.title = "Open with this version"
-    b.dataset.key = `favorite ${m.name} ${v.name}`
-    b.onclick = () => open(m.name, v.runtime, v.name)
-    box.append(b)
-  }
+  if (mark) head.append(el("span", mark[0], "tag " + mark[1]))
+  box.append(head, ...parts.map(([m, rt]) => drawPart(m, rt, parts.filter(([, other]) => other === rt).length > 1)))
   const low = el("div", undefined, "marks top"), rating = values.rating(card)
   low.append(el("span", marks(card)))
   if (rating !== null) {
@@ -191,7 +195,7 @@ function drawShelf() {
     return b
   }))
   const q = $("search").value.trim().toLowerCase(), all = cards()
-  const liked = card => starred(card) || starredVersions(card).length > 0
+  const liked = card => starred(card) || hasStarredVersion(card)
   // What the search and the favorites leave, before the filters: each of their choices says how many of these it would show
   const found = all.filter(({ title, files }) => (title + " " + files.map(m => m.name).join(" ")).toLowerCase().includes(q) && (!favorites || liked({ title, files })))
   const loose = favorites ? [] : data.others.filter(o => o.title.toLowerCase().includes(q))

@@ -274,7 +274,7 @@ class App:
             shown |= {"model": run.model, "title": data["models"].get(run.model, {}).get("title") or run.model, "runtime": run.runtime,
                       "version": version["name"] if version else run.version, "port": run.port, "since": run.since}
         if unit.state == "on":
-            older = not version or self._digest(data, run.model, version) != run.digest
+            older = self._waits(data, run.model, unit)
             # An edited version doesn't say what the server was started with
             if not older and "context" not in (told := self._told(data, run.model, version))["guessed"]:
                 shown["context"] = told["context"]
@@ -544,17 +544,29 @@ class App:
         return row | {"model": entry.name, "differences": differences,
                       "state": "not synced" if entry.name not in linked else "out of date" if differences else "matches"}
 
+    def _waits(self, data: dict, model: str, unit: Unit) -> bool:
+        """Whether the model runs on other settings than the saved ones, which are what Pi would be told."""
+        if unit.state != "on" or unit.model != model:
+            return False
+        version = self._running_version(unit, data)
+        return not version or self._digest(data, model, version) != unit.digest
+
     def harness_put(self, model: str) -> None:
         with self._edit() as data:
             self._model(model, data)
-            self._tell(data, model, running=self.runner.status())
+            unit = self.runner.status()
+            if self._waits(data, model, unit):
+                raise Refused(f"{model} still runs on older settings, and Pi would be told the new ones. Restart it first.")
+            self._tell(data, model, running=unit)
             models = data["harnesses"].setdefault("pi", {"file": "~/.pi/agent/models.json", "models": []})["models"]
             if model not in models:
                 models.append(model)
 
     def harness_update_all(self) -> None:
+        """Bring every linked model up to date, but not one that still runs on older settings: a restart does that."""
         with self._edit() as data:
-            self._tell(data, *data["harnesses"].get("pi", {}).get("models", []))
+            unit = self.runner.status()
+            self._tell(data, *(name for name in data["harnesses"].get("pi", {}).get("models", []) if not self._waits(data, name, unit)))
 
     def harness_remove(self, name: str, provider: str) -> None:
         """Remove one entry; without a provider, only stop looking after the model."""

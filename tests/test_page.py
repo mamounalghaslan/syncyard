@@ -64,8 +64,16 @@ def card(page, title):
     return page.locator("#cards .card").and_(page.locator(f"[data-title={json.dumps(title, ensure_ascii=False)}]"))
 
 
+def close_card(page):
+    """The open card covers the others, so it is closed before they are used."""
+    if page.locator("#details").is_visible():
+        page.locator("#close").click()
+        expect(page.locator("#details")).to_be_hidden()
+
+
 def open_card(page, title):
     if page.locator("#details").is_hidden() or page.locator("#title").inner_text() != title:
+        close_card(page)
         card(page, title).locator(".open").click()
     expect(page.locator("#title")).to_have_text(title)
 
@@ -165,11 +173,14 @@ def test_leaving_with_a_change_asks(page, web):
     assert [v["settings"] for v in setup(web)["models"]["a"]["versions"]] == [{"context": 8192}]
 
 
-def test_switching_models_asks_too(page):
+def test_clicking_outside_asks_too(page):
     page.locator("#f-context").fill("4096")
-    card(page, "B").locator(".open").click()
+    outside(page)
+    answer(page, "Keep editing")
+    expect(page.locator("#f-context")).to_have_value("4096")
+    outside(page)
     answer(page, "Discard changes")
-    expect(page.locator("#title")).to_have_text("B")
+    expect(page.locator("#details")).to_be_hidden()
 
 
 def test_save_changes_the_open_version(page, web):
@@ -328,15 +339,98 @@ def test_progress_while_loading(page, web, monkeypatch):
     expect(bar).to_be_hidden()
 
 
+def parts_of(page, title):
+    """Each runtime's part of a card: its name, and the three figures."""
+    return [[part.locator(".runtime").inner_text(), *part.locator("dd").all_inner_texts()] for part in card(page, title).locator(".part").all()]
+
+
 def test_a_card_says_where_the_model_goes(page, web):
-    sizes, name = card(page, "A").locator(".sizes"), card(page, "A").locator(".open")
-    expect(sizes).to_have_text(re.compile("Disk 0 MB$"))
+    name = card(page, "A").locator(".open")
+    assert card(page, "A").locator("dt").all_inner_texts() == ["Disk", "RAM", "VRAM"]
+    assert parts_of(page, "A") == [["fake", "0 MB", "–", "–"]]
     web.app.memory.note("a", "First", "fake", "x", 54_800_000_000, 15_300_000_000)
-    expect(sizes).to_contain_text("Disk 0 MB · RAM 54.8 GB · VRAM 15.3 GB")
+    wait(lambda: page.wait_for_timeout(50) or parts_of(page, "A") == [["fake", "0 MB", "54.8 GB", "15.3 GB"]])
     expect(name).to_have_attribute("title", re.compile("^RAM and VRAM: measured with First on fake, "))
     web.app.memory.note("a", "First", "fake", "y", 2_000_000, None)
-    expect(sizes).to_have_text(re.compile("Disk 0 MB · RAM 2 MB$"))
+    wait(lambda: page.wait_for_timeout(50) or parts_of(page, "A") == [["fake", "0 MB", "2 MB", "–"]])
     expect(card(page, "B").locator(".open")).not_to_have_attribute("title", re.compile("."))
+
+
+def test_each_runtime_has_its_own_part_of_a_card(page, web):
+    change(web, lambda d: d["runtimes"].update(other=d["runtimes"]["fake"] | {"port": free_port()}))
+    web.app.memory.note("a", "First", "fake", "x", 3_000_000, 4_000_000)  # one file, and only one of its runtimes was measured
+    wait(lambda: page.wait_for_timeout(50) or parts_of(page, "A") == [["fake", "0 MB", "3 MB", "4 MB"], ["other", "0 MB", "–", "–"]])
+    expect(card(page, "A").locator(".part .dim:not(dt)")).to_have_count(0)
+    change(web, lambda d: (d["runtimes"].pop("other"), d["models"]["b"].update(title="A")))
+    expect(page.locator("#cards .card")).to_have_count(1)
+    expect(card(page, "A").locator(".part .file")).to_have_text(["a", "b"])  # the same runtime twice: then the file tells them apart
+
+
+def test_a_favorite_is_in_the_part_of_its_runtime(page, web):
+    def both(d):
+        d["runtimes"]["other"] = d["runtimes"]["fake"] | {"port": free_port(), "opens": ["b.fake"]}
+        d["runtimes"]["fake"]["opens"] = ["a.fake"]
+        d["models"]["b"].update(title="A", versions=[{"name": "First", "runtime": "other", "settings": {}, "favorite": True}])
+    change(web, both)
+    parts = card(page, "A").locator(".part")
+    expect(parts).to_have_count(2)
+    expect(parts.nth(0).locator(".favv")).to_have_count(0)
+    expect(parts.nth(1).locator(".favv")).to_have_text("★ First")
+    page.get_by_label("Favorite version First", exact=True).click()  # the open one is the other file's, with the same name
+    expect(parts.nth(0).locator(".favv")).to_have_text("★ First")
+    expect(card(page, "A").locator(".favv")).to_have_count(2)
+    close_card(page)
+    parts.nth(1).locator(".favv").click()
+    expect(page.locator("#path")).to_contain_text("b.fake")
+    expect(page.locator("#versions .star")).to_have_attribute("aria-pressed", "true")
+
+
+def test_a_favorite_of_a_runtime_that_no_longer_opens_the_file(page, web):
+    def spare(d):
+        d["runtimes"]["spare"] = d["runtimes"]["fake"] | {"port": free_port(), "opens": ["*.none"]}
+        d["models"]["a"]["versions"].append({"name": "Old", "runtime": "spare", "settings": {}, "favorite": True})
+    change(web, spare)
+    parts = card(page, "A").locator(".part")
+    expect(parts).to_have_count(2)
+    expect(parts.nth(1)).to_contain_text("spare")
+    expect(parts.nth(1).locator(".favv")).to_have_text("★ Old")
+
+
+def test_cards_have_one_shape(page, web):
+    def titles(d):
+        d["models"]["a"]["title"] = "A very long title of a model that needs a second line 35B Q5_K_M"
+        d["runtimes"]["other"] = d["runtimes"]["fake"] | {"port": free_port(), "opens": ["b.fake"]}
+        d["runtimes"]["fake"]["opens"] = ["a.fake", "b.fake"]
+        d["models"]["b"]["versions"][0]["favorite"] = True
+    change(web, titles)
+    expect(card(page, "B").locator(".part")).to_have_count(2)
+    page.locator("#close").click()
+    for width in (1400, 420):
+        page.set_viewport_size({"width": width, "height": 900})
+        boxes = [c.bounding_box() for c in page.locator("#cards .card").all()]
+        assert len({(round(b["width"]), round(b["height"])) for b in boxes}) == 1, boxes
+        assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        assert page.locator("#cards .card").evaluate_all("all => all.every(c => c.scrollWidth <= c.clientWidth && c.scrollHeight <= c.clientHeight)")
+
+
+def test_pi_waits_for_a_restart(page, web):
+    web.app.pi.file.parent.mkdir()
+    pi = page.locator("#harnesses")
+    button(page, "Add to Pi", "#harnesses").click()
+    expect(pi).to_contain_text("matches")
+    start(page)
+    page.locator("#f-context").fill("4096")
+    page.locator("#save").click()
+    expect(pi).to_contain_text("It still runs on older settings. Restart it, and Pi gets the new ones by itself.")
+    expect(button(page, "Update", "#harnesses")).to_be_disabled()
+    button(page, "Harnesses", "#tabs").click()
+    expect(page.locator("#h-models")).to_contain_text("Restart it")
+    expect(button(page, "Update", "#h-models")).to_be_disabled()
+    expect(page.locator("#h-all")).to_be_disabled()
+    expect(page.locator("#h-all")).to_have_text("Waits for a restart")
+    button(page, "Restart", "footer").click()
+    expect(page.locator("#h-models .fine")).to_have_text("matches")
+    expect(page.locator("#h-all")).to_have_text("All up to date")
 
 
 def test_save_and_rename(page, web):
@@ -548,6 +642,7 @@ def test_one_file_two_runtimes(page, web):
 
 
 def test_search(page):
+    close_card(page)
     page.locator("#search").fill("b")
     expect(page.locator("#cards .card")).to_have_count(1)
     page.locator("#search").fill("zzz")
@@ -770,20 +865,40 @@ def test_nothing_is_open_at_first(page):
     expect(page.locator("#details")).to_be_hidden()
 
 
-@pytest.mark.parametrize("close", [
-    lambda page: page.locator("#close").click(), lambda page: page.keyboard.press("Escape"), lambda page: card(page, "A").locator(".open").click()])
-def test_a_card_opens_beside_the_others_and_closes(page, close):
+def outside(page):
+    """Click beside the popup, on the dimmed cards."""
+    box = page.locator("#modelsPage").bounding_box()
+    page.mouse.click(box["x"] + 5, box["y"] + box["height"] - 5)
+
+
+@pytest.mark.parametrize("close", [lambda page: page.locator("#close").click(), lambda page: page.keyboard.press("Escape"), outside])
+def test_a_card_opens_over_the_others_and_closes(page, close):
     expect(card(page, "A")).to_have_class(re.compile(r"\bsel\b"))
-    open_card(page, "B")
-    expect(card(page, "A")).not_to_have_class(re.compile(r"\bsel\b"))
-    open_card(page, "A")
     expect(card(page, "B")).to_be_visible()
+    assert page.locator("#shelf").evaluate("e => e.inert")
     close(page)
     expect(page.locator("#details")).to_be_hidden()
+    expect(page.locator("#shade")).to_be_hidden()
     expect(card(page, "A").locator(".open")).to_be_focused()
+    card(page, "B").locator(".open").click()
+    expect(page.locator("#title")).to_have_text("B")
+    expect(page.locator("#close")).to_be_focused()
+    expect(card(page, "A")).not_to_have_class(re.compile(r"\bsel\b"))
+
+
+@pytest.mark.parametrize("width, height", [(1400, 900), (1050, 500)])
+def test_the_popup_leaves_the_bars_free(page, width, height):
+    page.set_viewport_size({"width": width, "height": height})
+    popup, main = page.locator("#details").bounding_box(), page.locator("#modelsPage").bounding_box()
+    assert abs(popup["x"] + popup["width"] / 2 - width / 2) < 2 and 0 < popup["width"] < width
+    assert main["y"] < popup["y"] and popup["y"] + popup["height"] < main["y"] + main["height"]
+    expect(page.locator("#start")).to_be_in_viewport(ratio=1)  # the buttons stay in sight, however long the form is
+    button(page, "About", "#tabs").click()
+    expect(page.locator("#aboutPage")).to_be_visible()
 
 
 def test_the_whole_card_can_be_clicked(page):
+    close_card(page)
     box = card(page, "B").bounding_box()
     page.mouse.click(box["x"] + box["width"] - 6, box["y"] + box["height"] - 6)
     expect(page.locator("#title")).to_have_text("B")
@@ -804,10 +919,12 @@ def test_closing_with_a_change_asks(page):
     expect(page.locator("#details")).to_be_hidden()
 
 
-def test_escape_empties_the_search_first(page):
-    page.locator("#search").fill("a")
+def test_escape_empties_the_search(page):
+    close_card(page)
+    page.locator("#search").fill("b")
     page.keyboard.press("Escape")
-    expect(page.locator("#details")).to_be_visible()
+    expect(page.locator("#search")).to_have_value("")
+    expect(page.locator("#cards .card")).to_have_count(2)
 
 
 def test_an_open_card_stays_open_on_the_way_back(page):
@@ -821,7 +938,7 @@ def test_an_open_card_stays_open_on_the_way_back(page):
 def test_two_files_one_card(page, web):
     change(web, lambda d: d["models"]["b"].update(title="A", current="First"))
     expect(page.locator("#cards .card")).to_have_count(1)
-    expect(card(page, "A").locator(".sizes > *")).to_have_count(2)
+    expect(card(page, "A").locator(".part")).to_have_count(2)
     expect(card(page, "A").locator(".tag")).to_have_text("new")  # a has never run
     expect(page.locator("#files button")).to_have_count(2)
     Path(web.app.store.data["models"]["a"]["file"]).unlink()
@@ -1162,13 +1279,15 @@ def test_a_favorite_version(shelf, web):
     favorites = card(shelf, "Oak 3B").locator("button.favv")
     expect(favorites).to_have_count(2)
     expect(card(shelf, "Oak 3B").locator(".fav")).to_have_count(0)
+    close_card(shelf)
     favorites.filter(has_text="Third").click()
     expect(shelf.locator("#f-context")).to_have_value("1024")
     shelf.locator("#f-context").fill("4096")
-    favorites.filter(has_text="First").click()
+    first = versions.filter(has_text="First").locator(":scope > :first-child")
+    first.click()
     answer(shelf, "Keep editing")
     expect(shelf.locator("#f-context")).to_have_value("4096")
-    favorites.filter(has_text="First").click()
+    first.click()
     answer(shelf, "Discard changes")
     expect(shelf.locator("#f-context")).to_have_value("2048")
     shelf.locator("#close").click()
@@ -1290,7 +1409,7 @@ def test_ratings_stay_when_hugging_face_refuses(shelf, web, hub):
 def test_ratings_leave_typing_alone(shelf, hub):
     open_card(shelf, "Wren 1B")
     shelf.locator("#f-context").fill("4096")
-    check_ratings(shelf)
+    shelf.locator("#refresh").dispatch_event("click")  # it was pressed before the card was opened
     expect(shelf.locator("#rating")).to_contain_text("1,234")
     expect(shelf.locator("#f-context")).to_have_value("4096")
     expect(shelf.locator("#save")).to_be_enabled()
@@ -1305,6 +1424,7 @@ def test_refresh_pressed_twice(shelf, hub):
 # ---- Model folders
 
 def folders(page):
+    close_card(page)
     page.locator("#found").click()
     expect(page.locator("#folders")).to_be_visible()
     return page.locator("#fo-list > *")

@@ -1,6 +1,6 @@
 // The open card of the Models page: the settings of one model, its versions, and what a harness knows about it.
 import { $, act, api, ask, askText, data, difference, el, focusOn, keepFocus, leave, quote, refresh, register, runtimeClass, setPage, size, state } from "./app.js"
-import { cardOf, drawCards, drawChecked, gone, hearts, isOn, pressed, runtimesOf, star } from "./cards.js"
+import { cardOf, drawCards, drawChecked, gone, hearts, isOn, pressed, runtimesOf, star, waits } from "./cards.js"
 
 const EXTRA = "extraArguments"
 let name = "", runtime = "", version = "" // what is open, if anything; without a version, the newest
@@ -119,8 +119,10 @@ export function openModel(n, rt, v) {
   version = m.versions.find(x => x.name === v)?.name ?? (m.versions.find(x => x.name === m.current && (!rt || x.runtime === rt)) ?? m.versions.findLast(x => !rt || x.runtime === rt))?.name ?? ""
   runtime = rt ?? m.versions.find(x => x.name === version).runtime
   undo()
-  if (other) $("details").scrollTop = 0
-  if (!$("shelf").offsetParent) $("close").focus() // in a narrow window the open card takes the shelf's place
+  if (other) {
+    $("details").scrollTop = 0
+    $("close").focus()
+  }
 }
 
 export function closeModel() {
@@ -139,7 +141,8 @@ function pick(n, rt, v) {
 function draw() {
   if (name && !model()) name = "" // hidden meanwhile, or its folder was removed
   if (name && !data.runtimes[runtime]) return openModel(name)
-  $("details").hidden = !name
+  $("details").hidden = $("shade").hidden = !name
+  $("shelf").inert = !!name // only the popup can be used while it is open
   $("modelsPage").classList.toggle("open", !!name)
   keepFocus(drawAll)
 }
@@ -244,20 +247,22 @@ function drawHarness() {
     : !h.linked ? ["not synced", "stale", "Sync with Pi"] : h.differences.length ? ["out of date", "stale", "Update"] : ["matches", "", ""]
   card.append(el("span", pi.error ? "can't be read" : tag, "tag " + (pi.error ? "stale" : cls)), el("strong", "Pi"))
   if (pi.error) line(pi.error)
-  else if (!h.in) line("Pi doesn't know this model yet.")
+  else if (!h.in) line("Pi doesn't know this model yet." + (waits(name) ? " It runs on older settings: restart it before you add it." : ""))
   else {
     if (!h.linked) line("Pi has this model, but Syncyard doesn't keep it up to date.")
     h.differences.forEach(d => line(difference(d)))
     const now = (m.versions.find(v => v.name === m.current) ?? m.versions.at(-1)).told, next = open()?.told ?? now
     const later = [["port", "Port"], ["context", "Context"], ["images", "Images"]].filter(([k]) => now[k] !== next[k] && !now.guessed.includes(k) && !next.guessed.includes(k))
       .map(([k, name]) => difference({ field: name, from: now[k], to: next[k] }))
-    if (h.linked && later.length) line("Loading this version changes Pi. " + later.join(", "))
+    if (waits(name)) line(`It still runs on older settings. Restart it, and Pi gets the new ones${h.linked ? " by itself" : " when you sync"}.`)
+    else if (h.linked && later.length) line("Loading this version changes Pi. " + later.join(", "))
     else if (h.linked) line("Kept right each time you load this model. Pi keeps its own temperature and thinking settings.")
   }
   card.append(ul)
   if (action && !pi.error) {
     const b = el("button", action)
     b.dataset.key = "pi"
+    b.disabled = waits(name)
     b.onclick = () => act(() => api("harness/put", { model: name }))
     card.append(b)
   }
@@ -296,7 +301,7 @@ function mark() {
     || (state.state === "running" ? `Loading it unloads ${state.title} from ${state.runtime}.` : "")
 }
 
-$("close").onclick = () => leave(closeModel)
+$("close").onclick = $("shade").onclick = () => leave(closeModel)
 $("nowName").onclick = () => leave(() => { setPage("models"); openModel(state.model, undefined, state.version) })
 document.addEventListener("keydown", e => {
   if (e.key !== "Escape" || !name || $("modelsPage").hidden || document.querySelector("dialog[open]") || e.target.type === "search" && e.target.value) return

@@ -485,6 +485,8 @@ Refused for the only version of a model, and for one that is loading or running.
 |---|---|---|
 | `model` | text | The model's name. |
 
+Refused while the model runs on older settings (`older` in the state), because Pi would be told what its server doesn't have. Starting it again brings a linked model up to date by itself.
+
 ## `/api/harness/remove`
 
 `POST`.
@@ -500,7 +502,7 @@ With `""`, Pi's file isn't touched. For an entry that is `not in Pi yet`, Syncya
 
 ## `/api/harness/update-all`
 
-`POST`, no fields. Bring every linked model in Pi up to date, and add those it lacks.
+`POST`, no fields. Bring every linked model in Pi up to date, and add those it lacks. A model that runs on older settings is left out, until it is started again.
 
 ## `/api/runtimes`
 

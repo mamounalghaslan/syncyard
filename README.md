@@ -28,13 +28,13 @@ A model server that you started yourself is noticed: Syncyard shows it, and neve
 
 ## The Models page
 
-Every model is a card. Click one to see its settings and saved versions beside the others, and to load or unload it. Loading a model unloads the one that runs.
+Every model is a card. Click one to see its settings and saved versions, and to load or unload it. Loading a model unloads the one that runs.
 
 - Sort the cards by name, size or rating, and group them by family: the first folder below your model folder.
 - **Filters** opens the rows that narrow the cards: by type, runtime, what a model can do (images, thinking, tools), size, context, status, folder, and whether it is in Pi. Choices in one row widen each other, except in **Can do**, where a model must do all of them; the rows narrow each other. Each choice says how many cards it would show, and what you have pressed is listed above the cards, where it can be removed.
 - A model's type is one of LLM, VLM, ASR, CLIP, OCR, TTS, Embedding and Image generation. Syncyard reads it from the file's name and folders, then from the README downloaded with it, then from the file that lets it see or hear. If it gets one wrong, set `type` in the setup file.
 - Open a model and press the star beside its name, or beside one of its versions, to keep it among your favorites.
-- A card shows a model's size on disk. Once you have loaded it, it also shows the RAM and the VRAM it held when it last ran. Those include the context and the server's own memory, so together they can be more than the size on disk.
+- A card has a part for each runtime that opens the model, with its size on disk and, once you have loaded it there, the RAM and the VRAM it held when it last ran. Those include the context and the server's own memory, so together they can be more than the size on disk.
 - **Save** changes the open version, and **Save as new** adds one. A version can be renamed, and deleted unless it is the only one or in use.
 - While a model loads, the bar at the bottom says how much of it has loaded.
 - The rating is the number of likes of the Hugging Face page a model was downloaded from. It is known only for models downloaded with Hugging Face's own tools, and changes only when you press **Refresh ratings**.

@@ -1,5 +1,5 @@
 /* The colours are Syncyard's own; theme.css, which comes after this, replaces them with those of an Omarchy theme.
-   Layout: pages on top, what is running at the bottom. The Models page is a shelf of cards, with the open one beside it. */
+   Layout: pages on top, what is running at the bottom. The Models page is a shelf of cards, with the open one in a popup over it. */
 :root {
   color-scheme: dark;
   --bg: #0f0f0f; --panel: #161616; --raised: #272727; --line: #333;
@@ -69,10 +69,12 @@ pre { margin: 0; padding: 12px; background: var(--panel); border: 1px solid var(
 .act .end { margin-left: auto; }
 
 /* the Models page */
-#modelsPage { display: flex; }
+#modelsPage { display: flex; position: relative; }
 #modelsPage > section { border: 0; }
 #shelf { flex: 1; min-width: 0; padding-bottom: 28px; }
-#details { width: min(660px, 52vw); flex: none; border-left: 1px solid var(--line) !important; }
+#shade { position: absolute; inset: 0; background: #000a; z-index: 2; }
+#details { position: absolute; z-index: 3; top: 24px; left: 50%; transform: translateX(-50%); width: min(860px, calc(100% - 48px)); max-height: calc(100% - 48px);
+  background: var(--bg); border: 1px solid var(--dim) !important; border-radius: 8px; box-shadow: 0 12px 40px #000c; }
 #tools { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 16px; }
 #tools input[type="search"] { flex: 1 1 130px; max-width: 360px; width: auto; }
 #tools .seg button { flex: none; padding: 6px 14px; }
@@ -91,22 +93,26 @@ pre { margin: 0; padding: 12px; background: var(--panel); border: 1px solid var(
 .check input { width: auto; margin: 0; accent-color: var(--accent); }
 .star { flex: none; background: none; border: 0; padding: 0 4px; font-size: 16px; line-height: 21px; color: var(--dim); }
 .star:hover { color: var(--text); } .star[aria-pressed="true"], .fav { color: var(--accent); }
-.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(225px, 1fr)); gap: 10px; }
+.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(290px, 100%), 1fr)); gap: 12px; }
 .section { margin: 26px 0 10px; font-size: 15px; font-weight: 700; color: var(--text); }
 .section .dim { font-size: 13px; font-weight: 400; } #cards > .section:first-child { margin-top: 0; }
 .top { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; }
 .top > :first-child { min-width: 0; }
-.card { position: relative; display: flex; flex-direction: column; gap: 4px; min-width: 0; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 11px 13px; }
+.card { position: relative; display: flex; flex-direction: column; gap: 4px; min-width: 0; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 13px 15px; }
+#cards .card { min-height: 236px; gap: 10px; } /* room for two runtimes and a title of two lines, so that all have one shape */
 .card:hover { border-color: var(--hover); } .card.on { border-color: var(--good); } .card.sel { border-color: var(--accent); }
 .card.away > * { opacity: .5; }
 .card .open { background: none; border: 0; padding: 0; text-align: left; font-size: 14px; font-weight: 700; overflow-wrap: anywhere; }
 .card .open::after { content: ""; position: absolute; inset: 0; border-radius: 6px; }
 .card .open:focus-visible { outline: none; } .card .open:focus-visible::after { outline: 2px solid var(--accent); outline-offset: 1px; }
-.card .tag { float: none; flex: none; line-height: 18px; }
+.card .tag { float: none; flex: none; line-height: 21px; } .card .open { flex: 1; }
 .fav { flex: none; font-size: 16px; line-height: 21px; }
-.favv { position: relative; z-index: 1; align-self: flex-start; max-width: 100%; background: none; border: 0; padding: 0; font-size: 12px; text-align: left; overflow-wrap: anywhere; }
+.stars { display: flex; flex-direction: column; align-items: flex-end; min-width: 0; }
+.favv { position: relative; z-index: 1; max-width: 100%; background: none; border: 0; padding: 0; font-size: 12px; text-align: right; overflow-wrap: anywhere; }
 .favv:hover { text-decoration: underline; } .favv i { color: var(--accent); font-style: normal; }
-.sizes { display: flex; flex-wrap: wrap; gap: 0 14px; font-size: 12px; } .sizes .dim span { white-space: nowrap; }
+.part { border-top: 1px solid var(--line); padding-top: 7px; font-size: 12px; } .part .runtime { flex: none; max-width: 100%; overflow-wrap: anywhere; }
+.part .file { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.part dl { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 2px 0 0; } .part dt { font-size: 11px; line-height: 15px; color: var(--dim); } .part dd { margin: 0; white-space: nowrap; }
 .marks { margin-top: auto; min-height: 17px; font-size: 11.5px; color: var(--dim); } .heart { flex: none; }
 #rating { margin-top: 3px; font-size: 12px; overflow-wrap: anywhere; } #rating a { color: inherit; }
 .card.other { background: none; border-style: dashed; color: var(--dim); overflow-wrap: anywhere; } .card.other:hover { border-color: var(--line); } .card.other .tag { color: var(--dim); }
@@ -130,7 +136,7 @@ pre { margin: 0; padding: 12px; background: var(--panel); border: 1px solid var(
   html, body { height: auto; }
   main { grid-template-columns: 1fr; }
   main > section { border-right: 0 !important; border-bottom: 1px solid var(--line); }
-  #details { width: 100%; border: 0 !important; } #modelsPage.open #shelf { display: none; }
+  #details { position: static; transform: none; width: 100%; max-height: none; border: 0 !important; border-radius: 0; box-shadow: none; } #shade, #modelsPage.open #shelf { display: none; }
   .left { max-height: 320px; }
   footer { position: sticky; bottom: 0; }
   .act { position: static; margin-bottom: 0; }

@@ -1659,3 +1659,32 @@ def test_renamed_and_changed_while_it_loads(app):
     state = app.state()
     assert (state["state"], state["older"], state["canRestart"]) == ("loading", True, False)  # a start is refused while one loads
     assert settle(app)["canRestart"] and app.store.data["models"]["a"]["current"] == "Mine"
+
+
+def test_pi_is_never_told_what_the_running_server_does_not_have(app):
+    app.harness_put("b")
+    app.harness_put("a")
+    app.start("a", "First")
+    settle(app)
+    app.update_version("a", "First", "fake", {"context": 8192}, "")
+    with pytest.raises(Refused, match="Restart it first"):
+        app.harness_put("a")
+    edit(app, lambda d: d["models"]["b"]["versions"][0]["settings"].update(context=4096))
+    app.harness_update_all()  # the others are brought up to date
+    assert (pi(app)["a"].context, pi(app)["b"].context) == (2048, 4096)
+    app.start("a", "First")
+    settle(app)
+    assert pi(app)["a"].context == 8192 and not model(app, "a")["harness"]["differences"]
+    app.harness_put("a")
+
+
+def test_a_model_is_not_added_to_pi_while_it_runs_on_older_settings(app):
+    app.start("a", "First")
+    settle(app)
+    app.update_version("a", "First", "fake", {"context": 8192}, "")
+    with pytest.raises(Refused, match="Restart it first"):
+        app.harness_put("a")
+    assert app.store.data["harnesses"]["pi"]["models"] == [] and "a" not in pi(app)
+    app.stop()
+    app.harness_put("a")
+    assert pi(app)["a"].context == 8192
