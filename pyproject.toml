@@ -1,6 +1,6 @@
 [project]
 name = "syncyard"
-version = "0.7.1"
+version = "0.7.2"
 description = "Keeps your local models, the runtimes that run them and the harnesses that use them in agreement"
 readme = "README.md"
 authors = [{ name = "Mamoun Alghaslan" }]
